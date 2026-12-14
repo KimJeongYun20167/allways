@@ -1,0 +1,30 @@
+
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 192 192"
+     role="img"
+     aria-label="AllWays">
+
+  <rect width="192"
+        height="192"
+        rx="42"
+        fill="#285C43"/>
+
+  <path
+    d="M144 40
+       C82 32 43 62 44 105
+       C45 131 68 145 91 133
+       C127 115 148 81 144 40Z"
+    stroke="#F8F7F0"
+    stroke-width="10"
+    stroke-linejoin="round"
+    fill="none"/>
+
+  <path
+    d="M42 153
+       C68 112 100 81 131 52"
+    stroke="#F8F7F0"
+    stroke-width="10"
+    stroke-linecap="round"
+    fill="none"/>
+
+</svg>
