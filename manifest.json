@@ -1,0 +1,27 @@
+
+{
+  "id": "./",
+  "name": "AllWays — Accessible Park Navigation",
+  "short_name": "AllWays",
+  "description": "A park experience that adapts to people, not the other way around.",
+  "start_url": "./#home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F8F7F0",
+  "theme_color": "#285C43",
+  "lang": "en",
+  "categories": [
+    "navigation",
+    "travel",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
