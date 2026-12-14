@@ -2,14 +2,15 @@
 "use strict";
 
 /*
- * AllWays v1.3 Service Worker
+ * AllWays v1.5
+ * Service Worker
  */
+
+const CACHE_NAME =
+  "allways-v1.5";
 
 const CACHE_PREFIX =
   "allways-";
-
-const CACHE_NAME =
-  "allways-v1.3";
 
 const APP_FILES = [
 
@@ -23,13 +24,25 @@ const APP_FILES = [
 
   "./environment.js",
 
+  "./map.js",
+
   "./manifest.json",
 
   "./icon.svg"
 ];
 
+const MAP_SCRIPT =
+
+  '<script src="./map.js" defer>' +
+
+  '</script>';
+
+/* Install */
+
 self.addEventListener(
+
   "install",
+
   event => {
 
     event.waitUntil(
@@ -44,7 +57,9 @@ self.addEventListener(
               new Request(
 
                 new URL(
+
                   file,
+
                   self.registration.scope
                 ),
 
@@ -66,8 +81,12 @@ self.addEventListener(
   }
 );
 
+/* Activate */
+
 self.addEventListener(
+
   "activate",
+
   event => {
 
     event.waitUntil(
@@ -87,26 +106,106 @@ self.addEventListener(
               key !== CACHE_NAME
 
             ).map(key =>
+
               caches.delete(key)
             )
           )
         )
 
         .then(() =>
+
           self.clients.claim()
         )
     );
   }
 );
 
+/* Attach map module */
+
+async function attachMapModule(response) {
+
+  const type =
+    response.headers.get(
+      "Content-Type"
+    ) || "";
+
+  if (
+
+    !response.ok ||
+
+    !type.includes("text/html")
+
+  ) {
+
+    return response;
+  }
+
+  let html =
+    await response.text();
+
+  if (!html.includes('src="./map.js"')) {
+
+    html = html.replace(
+
+      /<\/head>/i,
+
+      MAP_SCRIPT + "\n</head>"
+    );
+  }
+
+  const headers =
+    new Headers(
+      response.headers
+    );
+
+  headers.delete(
+    "Content-Length"
+  );
+
+  headers.delete(
+    "Content-Encoding"
+  );
+
+  headers.delete(
+    "ETag"
+  );
+
+  headers.set(
+
+    "Content-Type",
+
+    "text/html; charset=utf-8"
+  );
+
+  return new Response(
+
+    html,
+
+    {
+
+      status: response.status,
+
+      statusText:
+        response.statusText,
+
+      headers
+    }
+  );
+}
+
+/* Network-first loading */
+
 self.addEventListener(
+
   "fetch",
+
   event => {
 
     const request =
       event.request;
 
     if (request.method !== "GET") {
+
       return;
     }
 
@@ -114,12 +213,18 @@ self.addEventListener(
       new URL(request.url);
 
     /*
-      Do not intercept external APIs.
+      External map tiles, GPS data,
+      DEM and vegetation APIs are
+      not cached by this worker.
     */
 
     if (
-      url.origin !== self.location.origin
+
+      url.origin !==
+      self.location.origin
+
     ) {
+
       return;
     }
 
@@ -129,51 +234,92 @@ self.addEventListener(
       );
 
     if (
+
       !url.pathname.startsWith(
         scope.pathname
       )
+
     ) {
+
       return;
     }
 
-    const allowedPaths =
+    const paths =
       APP_FILES.map(file =>
 
-        new URL(file, scope).pathname
+        new URL(
+          file,
+          scope
+        ).pathname
       );
 
     const navigation =
       request.mode === "navigate";
 
+    const appPage =
+
+      navigation &&
+
+      (
+
+        url.pathname ===
+          scope.pathname ||
+
+        url.pathname ===
+
+          new URL(
+            "./index.html",
+            scope
+          ).pathname
+      );
+
     if (
-      !navigation &&
-      !allowedPaths.includes(
-        url.pathname
-      )
+
+      !appPage &&
+
+      !paths.includes(url.pathname)
+
     ) {
+
       return;
     }
 
     event.respondWith(
 
-      fetch(request)
+      (async () => {
 
-        .then(async response => {
+        const cache =
+          await caches.open(
+            CACHE_NAME
+          );
+
+        let response;
+
+        try {
+
+          response = await fetch(
+
+            request,
+
+            {
+              cache: "no-cache"
+            }
+          );
 
           if (
+
             response.ok &&
+
             response.type === "basic"
+
           ) {
 
             try {
 
-              const cache =
-                await caches.open(
-                  CACHE_NAME
-                );
-
               await cache.put(
+
                 request,
+
                 response.clone()
               );
 
@@ -185,57 +331,55 @@ self.addEventListener(
             }
           }
 
-          return response;
-        })
+        } catch (error) {
 
-        .catch(async () => {
-
-          const cache =
-            await caches.open(
-              CACHE_NAME
-            );
-
-          const cached =
+          response =
             await cache.match(
               request
             );
 
-          if (cached) {
+          if (!response && appPage) {
 
-            return cached;
-          }
-
-          if (navigation) {
-
-            const app =
+            response =
               await cache.match(
 
                 new URL(
+
                   "./index.html",
+
                   scope
                 )
               );
-
-            if (app) {
-              return app;
-            }
           }
+        }
+
+        if (!response) {
 
           return new Response(
 
             "AllWays is unavailable offline.",
 
             {
+
               status: 503,
 
               headers: {
 
                 "Content-Type":
+
                   "text/plain; charset=utf-8"
               }
             }
           );
-        })
+        }
+
+        return appPage
+
+          ? attachMapModule(response)
+
+          : response;
+
+      })()
     );
   }
 );
