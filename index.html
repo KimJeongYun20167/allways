@@ -1,0 +1,851 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+  <meta name="theme-color" content="#285C43">
+  <meta name="description"
+        content="Explore parks with routes and guidance that fit your needs.">
+
+  <meta name="apple-mobile-web-app-capable" content="yes">
+
+  <title>AllWays — Your route, your way</title>
+
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+
+<body>
+
+<a class="skip-link" href="#main-content">
+  Skip to content
+</a>
+
+<!-- Icon library -->
+<svg xmlns="http://www.w3.org/2000/svg"
+     class="svg-library"
+     aria-hidden="true">
+
+  <symbol id="i-leaf" viewBox="0 0 24 24">
+    <path d="M20 4c-9-1-16 4-16 11a5 5 0 0 0 5 5C16 20 21 13 20 4Z"/>
+    <path d="M3 22 16 9"/>
+  </symbol>
+
+  <symbol id="i-menu" viewBox="0 0 24 24">
+    <path d="M4 6h16M4 12h16M4 18h16"/>
+  </symbol>
+
+  <symbol id="i-pin" viewBox="0 0 24 24">
+    <path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/>
+    <circle cx="12" cy="10" r="2.5"/>
+  </symbol>
+
+  <symbol id="i-route" viewBox="0 0 24 24">
+    <circle cx="6" cy="5" r="2"/>
+    <circle cx="18" cy="19" r="2"/>
+    <path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/>
+  </symbol>
+
+  <symbol id="i-watch" viewBox="0 0 24 24">
+    <rect x="6" y="6" width="12" height="12" rx="4"/>
+    <path d="m9 6 1-4h4l1 4M9 18l1 4h4l1-4"/>
+    <path d="M12 9v3l2 1"/>
+  </symbol>
+
+  <symbol id="i-arrow" viewBox="0 0 24 24">
+    <path d="M4 12h16m-6-6 6 6-6 6"/>
+  </symbol>
+
+  <symbol id="i-back" viewBox="0 0 24 24">
+    <path d="M20 12H4m6-6-6 6 6 6"/>
+  </symbol>
+
+  <symbol id="i-chevron" viewBox="0 0 24 24">
+    <path d="m9 6 6 6-6 6"/>
+  </symbol>
+
+  <symbol id="i-slope" viewBox="0 0 24 24">
+    <path d="M3 19 21 9v10H3Z"/>
+  </symbol>
+
+  <symbol id="i-stairs" viewBox="0 0 24 24">
+    <path d="M3 20h6v-6h6V8h6"/>
+    <path d="M3 3l18 18"/>
+  </symbol>
+
+  <symbol id="i-tree" viewBox="0 0 24 24">
+    <path d="M12 3 5 12h4l-5 6h16l-5-6h4L12 3Z"/>
+    <path d="M12 18v4"/>
+  </symbol>
+
+  <symbol id="i-bench" viewBox="0 0 24 24">
+    <rect x="4" y="5" width="16" height="6" rx="1"/>
+    <path d="M3 15h18M6 11v10M18 11v10"/>
+  </symbol>
+
+  <symbol id="i-width" viewBox="0 0 24 24">
+    <path d="M3 4v16M21 4v16M5 12h14m-11-3-3 3 3 3m8-6 3 3-3 3"/>
+  </symbol>
+
+  <symbol id="i-surface" viewBox="0 0 24 24">
+    <path d="m3 15 4-5 5 5 5-5 4 5M3 20h18"/>
+  </symbol>
+
+  <symbol id="i-voice" viewBox="0 0 24 24">
+    <path d="M3 9v6h4l5 4V5L7 9H3Z"/>
+    <path d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+  </symbol>
+
+  <symbol id="i-vibration" viewBox="0 0 24 24">
+    <rect x="8" y="3" width="8" height="18" rx="2"/>
+    <path d="M4 8v8M20 8v8M1 10v4M23 10v4"/>
+  </symbol>
+
+  <symbol id="i-light" viewBox="0 0 24 24">
+    <path d="M9 18h6m-6 3h6"/>
+    <path d="M8 15a6 6 0 1 1 8 0l-1 3H9Z"/>
+    <path d="M12 1v2M3 5l2 2m16-2-2 2"/>
+  </symbol>
+
+  <symbol id="i-navigation" viewBox="0 0 24 24">
+    <path d="m12 3 8 18-8-4-8 4 8-18Z"/>
+  </symbol>
+
+  <symbol id="i-info" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9"/>
+    <path d="M12 11v6M12 7v1"/>
+  </symbol>
+
+  <symbol id="i-check" viewBox="0 0 24 24">
+    <path d="m5 12 5 5L20 7"/>
+  </symbol>
+
+  <symbol id="i-close" viewBox="0 0 24 24">
+    <path d="m6 6 12 12M6 18 18 6"/>
+  </symbol>
+
+  <symbol id="i-refresh" viewBox="0 0 24 24">
+    <path d="M20 7v5h-5M4 17v-5h5"/>
+    <path d="M5 8a8 8 0 0 1 13-3l2 3M4 16l2 3a8 8 0 0 0 13-3"/>
+  </symbol>
+
+  <symbol id="i-settings" viewBox="0 0 24 24">
+    <path d="M4 6h16M4 12h16M4 18h16"/>
+    <circle cx="8" cy="6" r="2"/>
+    <circle cx="16" cy="12" r="2"/>
+    <circle cx="10" cy="18" r="2"/>
+  </symbol>
+
+</svg>
+
+<div class="app-shell">
+
+  <!-- Header -->
+  <header class="app-header">
+
+    <button class="brand" data-go="home"
+            aria-label="AllWays home">
+      <span class="brand-mark">
+        <svg class="icon"><use href="#i-leaf"/></svg>
+      </span>
+      <span>AllWays</span>
+    </button>
+
+    <button class="icon-button"
+            id="menu-button"
+            aria-label="Open menu"
+            aria-expanded="false">
+      <svg class="icon"><use href="#i-menu"/></svg>
+    </button>
+
+  </header>
+
+  <main id="main-content" tabindex="-1">
+
+    <!-- SCREEN 1: EXPLORE -->
+    <section class="screen active" id="home">
+
+      <div class="hero">
+        <span class="eyebrow">EXPLORE AT YOUR OWN PACE</span>
+
+        <h1>Your route,<br>your way.</h1>
+
+        <p>
+          Find a park experience that fits your needs.
+        </p>
+
+        <svg class="hero-art" viewBox="0 0 340 150"
+             aria-hidden="true">
+          <path d="M0 115Q80 50 160 100T340 75V150H0Z"
+                fill="#D1DEC9"/>
+          <path d="M0 145Q85 85 170 120T340 100V150H0Z"
+                fill="#A8BDA3"/>
+          <path d="M175 150Q130 128 192 104T225 65"
+                stroke="#F8F7F0" stroke-width="20"
+                fill="none" stroke-linecap="round"/>
+          <g fill="#527B56">
+            <path d="m45 22-25 55h50Z"/>
+            <path d="m290 15-28 65h56Z"/>
+            <path d="m95 50-20 45h40Z"/>
+          </g>
+          <g stroke="#527B56" stroke-width="5">
+            <path d="M45 65v30M290 70v30M95 85v22"/>
+          </g>
+          <circle cx="250" cy="27" r="16" fill="#E5D6A6"/>
+        </svg>
+      </div>
+
+      <div class="section-heading">
+        <h2>Plan your visit</h2>
+        <span class="small-label">Demo park</span>
+      </div>
+
+      <div class="field-group">
+
+        <label for="park-select">Park</label>
+
+        <div class="select-wrap">
+          <svg class="icon"><use href="#i-tree"/></svg>
+
+          <select id="park-select">
+            <option value="demo">AllWays Demo Park</option>
+          </select>
+        </div>
+
+        <label for="start-select">Starting point</label>
+
+        <div class="select-wrap">
+          <svg class="icon"><use href="#i-pin"/></svg>
+          <select id="start-select"></select>
+        </div>
+
+        <label for="destination-select">Destination</label>
+
+        <div class="select-wrap">
+          <svg class="icon"><use href="#i-route"/></svg>
+          <select id="destination-select"></select>
+        </div>
+
+      </div>
+
+      <p class="inline-error" id="home-error"
+         role="alert" hidden></p>
+
+      <button class="primary-button" id="plan-button">
+        Route Preferences
+        <svg class="icon"><use href="#i-arrow"/></svg>
+      </button>
+
+      <div class="notice">
+        <svg class="icon"><use href="#i-info"/></svg>
+        <p>
+          You are using a fictional demonstration park.
+          Real park data will be added in a later version.
+          Location access is not required.
+        </p>
+      </div>
+
+    </section>
+
+    <!-- SCREEN 2: ROUTE PREFERENCES -->
+    <section class="screen" id="preferences" hidden>
+
+      <button class="back-button" data-go="home">
+        <svg class="icon"><use href="#i-back"/></svg>
+        Explore
+      </button>
+
+      <div class="page-heading">
+        <span class="eyebrow">PLAN YOUR ROUTE</span>
+        <h1>Route Preferences</h1>
+        <p>Choose what matters to you.</p>
+      </div>
+
+      <fieldset class="option-fieldset">
+
+        <legend>Access Needs <span>(Optional)</span></legend>
+
+        <label class="option-row">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-slope"/></svg>
+          </span>
+          <span class="option-copy">
+            <strong>Low Slope Route</strong>
+            <small>Prefer paths with gentle slopes.</small>
+          </span>
+          <input type="checkbox" data-pref="lowSlope">
+        </label>
+
+        <label class="option-row">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-stairs"/></svg>
+          </span>
+          <span class="option-copy">
+            <strong>No Stairs</strong>
+            <small>A required condition when selected.</small>
+          </span>
+          <input type="checkbox" data-pref="noStairs">
+        </label>
+
+        <label class="option-row">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-tree"/></svg>
+          </span>
+          <span class="option-copy">
+            <strong>Shade Route</strong>
+            <small>Prefer paths with more shade.</small>
+          </span>
+          <input type="checkbox" data-pref="shade">
+        </label>
+
+        <details class="more-options" id="more-options">
+
+          <summary>More Options</summary>
+
+          <label class="option-row">
+            <span class="option-icon">
+              <svg class="icon"><use href="#i-bench"/></svg>
+            </span>
+            <span class="option-copy">
+              <strong>Include Rest Stops</strong>
+              <small>Prefer routes with places to rest.</small>
+            </span>
+            <input type="checkbox" data-pref="restStops">
+          </label>
+
+          <label class="option-row">
+            <span class="option-icon">
+              <svg class="icon"><use href="#i-width"/></svg>
+            </span>
+            <span class="option-copy">
+              <strong>Wider Paths</strong>
+              <small>Prefer wider walking paths.</small>
+            </span>
+            <input type="checkbox" data-pref="widerPaths">
+          </label>
+
+          <label class="option-row">
+            <span class="option-icon">
+              <svg class="icon"><use href="#i-surface"/></svg>
+            </span>
+            <span class="option-copy">
+              <strong>Avoid Uneven Surfaces</strong>
+              <small>Exclude known or unverified uneven surfaces.</small>
+            </span>
+            <input type="checkbox" data-pref="avoidUneven">
+          </label>
+
+        </details>
+
+      </fieldset>
+
+      <fieldset class="priority-fieldset">
+
+        <legend>Route Priority</legend>
+
+        <label class="radio-row">
+          <input type="radio" name="priority" value="shortest">
+          <span>
+            <strong>Shortest Distance</strong>
+            <small>Prioritize a shorter walking route.</small>
+          </span>
+        </label>
+
+        <label class="radio-row">
+          <input type="radio" name="priority" value="comfort">
+          <span>
+            <strong>More Comfortable</strong>
+            <small>Prioritize selected comfort preferences.</small>
+          </span>
+        </label>
+
+      </fieldset>
+
+      <button class="primary-button" id="find-button">
+        Find Routes
+        <svg class="icon"><use href="#i-arrow"/></svg>
+      </button>
+
+      <p class="helper-text">
+        Preferences are saved. Route calculation is not yet available.
+      </p>
+
+    </section>
+
+    <!-- SCREEN 3: ROUTE RECOMMENDATION -->
+    <section class="screen" id="recommendation" hidden>
+
+      <button class="back-button" data-go="preferences">
+        <svg class="icon"><use href="#i-back"/></svg>
+        Route Preferences
+      </button>
+
+      <div class="page-heading">
+        <span class="eyebrow">ROUTE PLANNING</span>
+        <h1>Recommended Route</h1>
+        <p>Review your selected journey.</p>
+      </div>
+
+      <div class="journey-panel">
+
+        <div class="journey-point">
+          <span class="journey-dot start-dot"></span>
+          <div>
+            <small>Starting point</small>
+            <strong id="route-start">Not selected</strong>
+          </div>
+        </div>
+
+        <div class="journey-line"></div>
+
+        <div class="journey-point">
+          <span class="journey-dot end-dot"></span>
+          <div>
+            <small>Destination</small>
+            <strong id="route-destination">Not selected</strong>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="map-placeholder">
+        <svg class="icon large-icon">
+          <use href="#i-route"/>
+        </svg>
+        <strong>Park map not available</strong>
+        <p>
+          Interactive maps and surveyed walking paths
+          will be added in Phase 2.
+        </p>
+      </div>
+
+      <div class="section-heading">
+        <h2>Your preferences</h2>
+        <button class="text-button" data-go="preferences">Edit</button>
+      </div>
+
+      <div class="preference-summary" id="preference-summary"></div>
+
+      <div class="route-stats">
+        <div>
+          <small>Walking time</small>
+          <strong>Not calculated</strong>
+        </div>
+        <div>
+          <small>Distance</small>
+          <strong>Not calculated</strong>
+        </div>
+        <div>
+          <small>Route slope</small>
+          <strong>Not surveyed</strong>
+        </div>
+        <div>
+          <small>Stairs</small>
+          <strong>Unknown</strong>
+        </div>
+        <div>
+          <small>Shaded areas</small>
+          <strong>Not surveyed</strong>
+        </div>
+        <div>
+          <small>Survey date</small>
+          <strong>Not available</strong>
+        </div>
+      </div>
+
+      <div class="notice">
+        <svg class="icon"><use href="#i-info"/></svg>
+        <p>
+          No route has been calculated.
+          Your selected conditions have not been verified.
+        </p>
+      </div>
+
+      <button class="primary-button" disabled>
+        Start Navigation
+      </button>
+
+      <button class="secondary-button" data-go="navigation">
+        Preview Navigation Screen
+      </button>
+
+      <button class="text-button centered" data-go="home">
+        Change starting point or destination
+      </button>
+
+    </section>
+
+    <!-- SCREEN 4: NAVIGATION -->
+    <section class="screen" id="navigation" hidden>
+
+      <button class="back-button" data-go="recommendation">
+        <svg class="icon"><use href="#i-back"/></svg>
+        Recommended Route
+      </button>
+
+      <div class="page-heading">
+        <span class="eyebrow">NAVIGATION PREVIEW</span>
+        <h1>Navigation</h1>
+      </div>
+
+      <div class="direction-panel">
+        <svg class="icon direction-icon">
+          <use href="#i-navigation"/>
+        </svg>
+        <h2>Navigation inactive</h2>
+        <p>GPS tracking is not running.</p>
+      </div>
+
+      <div class="map-placeholder">
+        <svg class="icon large-icon">
+          <use href="#i-pin"/>
+        </svg>
+        <strong>Location unavailable</strong>
+        <p>No current location or active walking route.</p>
+      </div>
+
+      <div class="section-heading">
+        <h2>Guidance</h2>
+        <button class="text-button" data-go="guidance">Settings</button>
+      </div>
+
+      <div id="navigation-guidance" class="status-list"></div>
+
+      <div class="route-stats">
+        <div>
+          <small>Remaining distance</small>
+          <strong>—</strong>
+        </div>
+        <div>
+          <small>Estimated arrival</small>
+          <strong>—</strong>
+        </div>
+      </div>
+
+      <div class="notice">
+        <svg class="icon"><use href="#i-info"/></svg>
+        <p>
+          Live navigation and demo movement are planned
+          for Phase 4. This screen does not provide directions.
+        </p>
+      </div>
+
+      <button class="primary-button" data-go="recommendation">
+        Exit Preview
+      </button>
+
+    </section>
+
+    <!-- SCREEN 5: GUIDANCE SETTINGS -->
+    <section class="screen" id="guidance" hidden>
+
+      <button class="back-button" id="guidance-back">
+        <svg class="icon"><use href="#i-back"/></svg>
+        Back
+      </button>
+
+      <div class="page-heading">
+        <span class="eyebrow">MAKE IT YOURS</span>
+        <h1>Guidance Settings</h1>
+        <p>Choose how you would like to receive guidance.</p>
+      </div>
+
+      <article class="guidance-item">
+
+        <div class="guidance-heading">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-voice"/></svg>
+          </span>
+          <div class="option-copy">
+            <small class="item-number">01</small>
+            <h2>Voice Guidance</h2>
+          </div>
+
+          <label class="switch">
+            <input type="checkbox"
+                   data-guidance="voice"
+                   aria-label="Enable voice guidance">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <p>
+          Spoken directions and nearby facility information
+          through your phone.
+        </p>
+
+        <button class="secondary-button compact"
+                id="voice-test">
+          <svg class="icon"><use href="#i-voice"/></svg>
+          Test Voice
+        </button>
+
+        <p id="voice-status" class="helper-text"
+           role="status"></p>
+
+      </article>
+
+      <article class="guidance-item">
+
+        <div class="guidance-heading">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-vibration"/></svg>
+          </span>
+          <div class="option-copy">
+            <small class="item-number">02</small>
+            <h2>Vibration Guidance</h2>
+          </div>
+
+          <label class="switch">
+            <input type="checkbox"
+                   data-guidance="vibration"
+                   aria-label="Enable vibration guidance">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <p>Directional vibration through a shared wristband.</p>
+        <p class="device-note">No wristband connected.</p>
+
+        <button class="secondary-button compact" disabled>
+          Test Vibration
+        </button>
+
+      </article>
+
+      <article class="guidance-item">
+
+        <div class="guidance-heading">
+          <span class="option-icon">
+            <svg class="icon"><use href="#i-light"/></svg>
+          </span>
+          <div class="option-copy">
+            <small class="item-number">03</small>
+            <h2>LED Light</h2>
+          </div>
+
+          <label class="switch">
+            <input type="checkbox"
+                   data-guidance="led"
+                   aria-label="Enable LED guidance">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <p>Additional visual alerts through the wristband.</p>
+        <p class="device-note">No wristband connected.</p>
+
+        <button class="secondary-button compact" disabled>
+          Test LED
+        </button>
+
+      </article>
+
+      <div class="notice">
+        <svg class="icon"><use href="#i-info"/></svg>
+        <p>
+          You may save wristband preferences before connecting
+          a device. Hardware alerts are currently unavailable.
+        </p>
+      </div>
+
+      <button class="primary-button" id="save-guidance">
+        Save Settings
+        <svg class="icon"><use href="#i-check"/></svg>
+      </button>
+
+    </section>
+
+    <!-- SCREEN 6: WRISTBAND -->
+    <section class="screen" id="wristband" hidden>
+
+      <div class="page-heading">
+        <span class="eyebrow">SHARE. RETURN. REUSE.</span>
+        <h1>My Wristband</h1>
+        <p>Optional support for your park visit.</p>
+      </div>
+
+      <div class="wristband-visual">
+
+        <svg viewBox="0 0 260 220"
+             role="img"
+             aria-label="Concept illustration of an AllWays wristband">
+
+          <rect x="102" y="7" width="56" height="206"
+                rx="26" fill="#A8BDA3"/>
+
+          <g fill="#6D8F70">
+            <circle cx="130" cy="25" r="3"/>
+            <circle cx="130" cy="38" r="3"/>
+            <circle cx="130" cy="180" r="3"/>
+            <circle cx="130" cy="193" r="3"/>
+          </g>
+
+          <rect x="78" y="55" width="104" height="110"
+                rx="29" fill="#173F2D"/>
+
+          <rect x="86" y="63" width="88" height="94"
+                rx="23" fill="#285C43"/>
+
+          <path d="M149 83c-21-2-37 10-37 24
+                   0 8 7 13 14 11
+                   15-4 24-18 23-35Z"
+                stroke="#E7EEE2" stroke-width="2"
+                fill="none"/>
+
+          <path d="m109 125 34-35"
+                stroke="#E7EEE2" stroke-width="2"
+                stroke-linecap="round"/>
+
+          <text x="130" y="141" fill="#E7EEE2"
+                font-size="10" text-anchor="middle">
+            AllWays
+          </text>
+
+          <circle cx="166" cy="74" r="3" fill="#8C9A8C"/>
+
+        </svg>
+
+        <span class="small-label">Device concept</span>
+
+      </div>
+
+      <dl class="device-details">
+        <div>
+          <dt>Connection Status</dt>
+          <dd>Not connected</dd>
+        </div>
+        <div>
+          <dt>Battery Level</dt>
+          <dd>Unavailable</dd>
+        </div>
+        <div>
+          <dt>Device ID</dt>
+          <dd>Not assigned</dd>
+        </div>
+        <div>
+          <dt>Borrowing Status</dt>
+          <dd>No active rental</dd>
+        </div>
+      </dl>
+
+      <div class="button-stack">
+        <button class="primary-button" disabled>Borrow Device</button>
+        <button class="secondary-button" disabled>Return Device</button>
+        <button class="secondary-button" id="check-device">
+          <svg class="icon"><use href="#i-refresh"/></svg>
+          Check Status
+        </button>
+      </div>
+
+      <p id="device-status" class="helper-text" role="status">
+        Device management will be available in Phase 5.
+      </p>
+
+      <div class="reuse-section">
+        <h2>Designed to be shared</h2>
+        <p>
+          Borrow a wristband when you need it.
+          Return it after your visit for inspection,
+          charging and reuse.
+        </p>
+
+        <div class="reuse-flow">
+          <span>Borrow</span>
+          <svg class="icon"><use href="#i-arrow"/></svg>
+          <span>Use</span>
+          <svg class="icon"><use href="#i-arrow"/></svg>
+          <span>Return</span>
+          <svg class="icon"><use href="#i-arrow"/></svg>
+          <span>Reuse</span>
+        </div>
+      </div>
+
+      <button class="secondary-button" data-go="guidance">
+        Guidance Settings
+        <svg class="icon"><use href="#i-chevron"/></svg>
+      </button>
+
+    </section>
+
+  </main>
+
+  <!-- Bottom navigation -->
+  <nav class="bottom-nav" aria-label="Main navigation">
+
+    <button data-tab="home" class="nav-item active"
+            aria-current="page">
+      <svg class="icon"><use href="#i-pin"/></svg>
+      <span>Explore</span>
+    </button>
+
+    <button data-tab="preferences" class="nav-item">
+      <svg class="icon"><use href="#i-route"/></svg>
+      <span>Routes</span>
+    </button>
+
+    <button data-tab="wristband" class="nav-item">
+      <svg class="icon"><use href="#i-watch"/></svg>
+      <span>Borrow</span>
+    </button>
+
+  </nav>
+
+</div>
+
+<!-- Menu -->
+<dialog id="app-menu">
+
+  <div class="dialog-header">
+    <h2>AllWays</h2>
+    <button class="icon-button" id="menu-close"
+            aria-label="Close menu">
+      <svg class="icon"><use href="#i-close"/></svg>
+    </button>
+  </div>
+
+  <button class="menu-link" data-go="home">
+    <svg class="icon"><use href="#i-pin"/></svg>
+    Explore
+  </button>
+
+  <button class="menu-link" data-go="preferences">
+    <svg class="icon"><use href="#i-route"/></svg>
+    Route Preferences
+  </button>
+
+  <button class="menu-link" data-go="guidance">
+    <svg class="icon"><use href="#i-settings"/></svg>
+    Guidance Settings
+  </button>
+
+  <button class="menu-link" data-go="wristband">
+    <svg class="icon"><use href="#i-watch"/></svg>
+    My Wristband
+  </button>
+
+  <div class="menu-about">
+    <strong>Paths for everyone.</strong>
+    <p>
+      A park experience that adapts to people,
+      not the other way around.
+    </p>
+    <small>AllWays · Phase 1 · v1.0</small>
+  </div>
+
+</dialog>
+
+<div id="toast" class="toast" role="status"
+     aria-live="polite" hidden></div>
+
+<noscript>
+  Please enable JavaScript to use AllWays.
+</noscript>
+
+</body>
+</html>
