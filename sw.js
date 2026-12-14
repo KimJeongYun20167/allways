@@ -1,123 +1,241 @@
 
 "use strict";
 
-const CACHE_PREFIX = "allways-";
-const CACHE_NAME = "allways-phase1-v1.0";
+/*
+ * AllWays v1.3 Service Worker
+ */
+
+const CACHE_PREFIX =
+  "allways-";
+
+const CACHE_NAME =
+  "allways-v1.3";
 
 const APP_FILES = [
+
   "./",
+
   "./index.html",
+
   "./style.css",
+
   "./app.js",
+
+  "./environment.js",
+
   "./manifest.json",
+
   "./icon.svg"
 ];
 
-/* Cache the application shell */
+self.addEventListener(
+  "install",
+  event => {
 
-self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_FILES))
-      .then(() => self.skipWaiting())
-  );
-});
+    event.waitUntil(
 
-/* Remove outdated AllWays caches */
+      caches.open(CACHE_NAME)
 
-self.addEventListener("activate", event => {
-  event.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(
-        keys
-          .filter(key =>
-            key.startsWith(CACHE_PREFIX) &&
-            key !== CACHE_NAME
-          )
-          .map(key => caches.delete(key))
-      ))
-      .then(() => self.clients.claim())
-  );
-});
+        .then(cache => {
 
-/* Network-first strategy */
+          const requests =
+            APP_FILES.map(file =>
 
-self.addEventListener("fetch", event => {
-  const request = event.request;
+              new Request(
 
-  if (request.method !== "GET") {
-    return;
-  }
+                new URL(
+                  file,
+                  self.registration.scope
+                ),
 
-  const url = new URL(request.url);
-
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  const scope = new URL(self.registration.scope);
-
-  if (!url.pathname.startsWith(scope.pathname)) {
-    return;
-  }
-
-  const allowedPaths = APP_FILES.map(
-    file => new URL(file, scope).pathname
-  );
-
-  const isNavigation = request.mode === "navigate";
-
-  if (
-    !isNavigation &&
-    !allowedPaths.includes(url.pathname)
-  ) {
-    return;
-  }
-
-  event.respondWith(
-    fetch(request)
-      .then(async response => {
-
-        if (response.ok && response.type === "basic") {
-          const cache = await caches.open(CACHE_NAME);
-
-          try {
-            await cache.put(
-              request,
-              response.clone()
+                {
+                  cache: "reload"
+                }
+              )
             );
-          } catch (error) {
-            console.warn("Cache update failed.", error);
-          }
-        }
 
-        return response;
-      })
-      .catch(async () => {
+          return cache.addAll(
+            requests
+          );
+        })
 
-        const cached = await caches.match(request);
+        .then(() =>
+          self.skipWaiting()
+        )
+    );
+  }
+);
 
-        if (cached) {
-          return cached;
-        }
+self.addEventListener(
+  "activate",
+  event => {
 
-        if (isNavigation) {
-          const app = await caches.match("./index.html");
+    event.waitUntil(
 
-          if (app) {
-            return app;
-          }
-        }
+      caches.keys()
 
-        return new Response(
-          "AllWays is currently unavailable offline.",
-          {
-            status: 503,
-            headers: {
-              "Content-Type": "text/plain; charset=utf-8"
+        .then(keys =>
+
+          Promise.all(
+
+            keys.filter(key =>
+
+              key.startsWith(
+                CACHE_PREFIX
+              ) &&
+
+              key !== CACHE_NAME
+
+            ).map(key =>
+              caches.delete(key)
+            )
+          )
+        )
+
+        .then(() =>
+          self.clients.claim()
+        )
+    );
+  }
+);
+
+self.addEventListener(
+  "fetch",
+  event => {
+
+    const request =
+      event.request;
+
+    if (request.method !== "GET") {
+      return;
+    }
+
+    const url =
+      new URL(request.url);
+
+    /*
+      Do not intercept external APIs.
+    */
+
+    if (
+      url.origin !== self.location.origin
+    ) {
+      return;
+    }
+
+    const scope =
+      new URL(
+        self.registration.scope
+      );
+
+    if (
+      !url.pathname.startsWith(
+        scope.pathname
+      )
+    ) {
+      return;
+    }
+
+    const allowedPaths =
+      APP_FILES.map(file =>
+
+        new URL(file, scope).pathname
+      );
+
+    const navigation =
+      request.mode === "navigate";
+
+    if (
+      !navigation &&
+      !allowedPaths.includes(
+        url.pathname
+      )
+    ) {
+      return;
+    }
+
+    event.respondWith(
+
+      fetch(request)
+
+        .then(async response => {
+
+          if (
+            response.ok &&
+            response.type === "basic"
+          ) {
+
+            try {
+
+              const cache =
+                await caches.open(
+                  CACHE_NAME
+                );
+
+              await cache.put(
+                request,
+                response.clone()
+              );
+
+            } catch (error) {
+
+              console.warn(
+                "Cache update failed."
+              );
             }
           }
-        );
-      })
-  );
-});
+
+          return response;
+        })
+
+        .catch(async () => {
+
+          const cache =
+            await caches.open(
+              CACHE_NAME
+            );
+
+          const cached =
+            await cache.match(
+              request
+            );
+
+          if (cached) {
+
+            return cached;
+          }
+
+          if (navigation) {
+
+            const app =
+              await cache.match(
+
+                new URL(
+                  "./index.html",
+                  scope
+                )
+              );
+
+            if (app) {
+              return app;
+            }
+          }
+
+          return new Response(
+
+            "AllWays is unavailable offline.",
+
+            {
+              status: 503,
+
+              headers: {
+
+                "Content-Type":
+                  "text/plain; charset=utf-8"
+              }
+            }
+          );
+        })
+    );
+  }
+);
