@@ -1,13 +1,8 @@
 
 "use strict";
 
-/*
- * AllWays v1.5
- * Service Worker
- */
-
 const CACHE_NAME =
-  "allways-v1.5";
+  "allways-v1.7";
 
 const CACHE_PREFIX =
   "allways-";
@@ -18,26 +13,22 @@ const APP_FILES = [
 
   "./index.html",
 
-  "./style.css",
-
   "./app.js",
 
   "./environment.js",
 
+  "./environment.js?v=1.7",
+
   "./map.js",
+
+  "./routes.json",
+
+  "./style.css",
 
   "./manifest.json",
 
   "./icon.svg"
 ];
-
-const MAP_SCRIPT =
-
-  '<script src="./map.js" defer>' +
-
-  '</script>';
-
-/* Install */
 
 self.addEventListener(
 
@@ -47,41 +38,47 @@ self.addEventListener(
 
     event.waitUntil(
 
-      caches.open(CACHE_NAME)
+      (async () => {
 
-        .then(cache => {
+        const cache =
+          await caches.open(CACHE_NAME);
 
-          const requests =
-            APP_FILES.map(file =>
+        await Promise.allSettled(
 
-              new Request(
+          APP_FILES.map(async file => {
 
-                new URL(
+            const url = new URL(
 
-                  file,
+              file,
 
-                  self.registration.scope
-                ),
-
-                {
-                  cache: "reload"
-                }
-              )
+              self.registration.scope
             );
 
-          return cache.addAll(
-            requests
-          );
-        })
+            const response = await fetch(
 
-        .then(() =>
-          self.skipWaiting()
-        )
+              url,
+
+              { cache: "reload" }
+            );
+
+            if (response.ok) {
+
+              await cache.put(
+
+                url,
+
+                response
+              );
+            }
+          })
+        );
+
+        await self.skipWaiting();
+
+      })()
     );
   }
 );
-
-/* Activate */
 
 self.addEventListener(
 
@@ -91,109 +88,31 @@ self.addEventListener(
 
     event.waitUntil(
 
-      caches.keys()
+      (async () => {
 
-        .then(keys =>
+        const keys =
+          await caches.keys();
 
-          Promise.all(
+        await Promise.all(
 
-            keys.filter(key =>
+          keys.filter(key =>
 
-              key.startsWith(
-                CACHE_PREFIX
-              ) &&
+            key.startsWith(CACHE_PREFIX) &&
 
-              key !== CACHE_NAME
+            key !== CACHE_NAME
 
-            ).map(key =>
+          ).map(key =>
 
-              caches.delete(key)
-            )
+            caches.delete(key)
           )
-        )
+        );
 
-        .then(() =>
+        await self.clients.claim();
 
-          self.clients.claim()
-        )
+      })()
     );
   }
 );
-
-/* Attach map module */
-
-async function attachMapModule(response) {
-
-  const type =
-    response.headers.get(
-      "Content-Type"
-    ) || "";
-
-  if (
-
-    !response.ok ||
-
-    !type.includes("text/html")
-
-  ) {
-
-    return response;
-  }
-
-  let html =
-    await response.text();
-
-  if (!html.includes('src="./map.js"')) {
-
-    html = html.replace(
-
-      /<\/head>/i,
-
-      MAP_SCRIPT + "\n</head>"
-    );
-  }
-
-  const headers =
-    new Headers(
-      response.headers
-    );
-
-  headers.delete(
-    "Content-Length"
-  );
-
-  headers.delete(
-    "Content-Encoding"
-  );
-
-  headers.delete(
-    "ETag"
-  );
-
-  headers.set(
-
-    "Content-Type",
-
-    "text/html; charset=utf-8"
-  );
-
-  return new Response(
-
-    html,
-
-    {
-
-      status: response.status,
-
-      statusText:
-        response.statusText,
-
-      headers
-    }
-  );
-}
-
-/* Network-first loading */
 
 self.addEventListener(
 
@@ -204,115 +123,60 @@ self.addEventListener(
     const request =
       event.request;
 
-    if (request.method !== "GET") {
+    if (request.method !== "GET") return;
 
-      return;
-    }
+    const url = new URL(request.url);
 
-    const url =
-      new URL(request.url);
+    const scope = new URL(
 
-    /*
-      External map tiles, GPS data,
-      DEM and vegetation APIs are
-      not cached by this worker.
-    */
+      self.registration.scope
+    );
 
     if (
 
-      url.origin !==
-      self.location.origin
-
-    ) {
-
-      return;
-    }
-
-    const scope =
-      new URL(
-        self.registration.scope
-      );
-
-    if (
+      url.origin !== scope.origin ||
 
       !url.pathname.startsWith(
         scope.pathname
       )
 
-    ) {
-
-      return;
-    }
-
-    const paths =
-      APP_FILES.map(file =>
-
-        new URL(
-          file,
-          scope
-        ).pathname
-      );
+    ) return;
 
     const navigation =
       request.mode === "navigate";
 
-    const appPage =
+    const allowed = APP_FILES.map(
 
-      navigation &&
+      file =>
 
-      (
-
-        url.pathname ===
-          scope.pathname ||
-
-        url.pathname ===
-
-          new URL(
-            "./index.html",
-            scope
-          ).pathname
-      );
+        new URL(file, scope).pathname
+    );
 
     if (
 
-      !appPage &&
+      !navigation &&
 
-      !paths.includes(url.pathname)
+      !allowed.includes(url.pathname)
 
-    ) {
-
-      return;
-    }
+    ) return;
 
     event.respondWith(
 
       (async () => {
 
         const cache =
-          await caches.open(
-            CACHE_NAME
-          );
-
-        let response;
+          await caches.open(CACHE_NAME);
 
         try {
 
-          response = await fetch(
+          const response = await fetch(
 
             request,
 
-            {
-              cache: "no-cache"
-            }
+            { cache: "no-cache" }
           );
 
-          if (
-
-            response.ok &&
-
-            response.type === "basic"
-
-          ) {
+          if (response.ok) {
 
             try {
 
@@ -325,35 +189,32 @@ self.addEventListener(
 
             } catch (error) {
 
-              console.warn(
-                "Cache update failed."
-              );
+              console.warn(error);
             }
           }
 
+          return response;
+
         } catch (error) {
 
-          response =
-            await cache.match(
-              request
-            );
+          const cached =
+            await cache.match(request);
 
-          if (!response && appPage) {
+          if (cached) return cached;
 
-            response =
+          if (navigation) {
+
+            const index =
               await cache.match(
 
                 new URL(
-
                   "./index.html",
-
                   scope
                 )
               );
-          }
-        }
 
-        if (!response) {
+            if (index) return index;
+          }
 
           return new Response(
 
@@ -366,18 +227,11 @@ self.addEventListener(
               headers: {
 
                 "Content-Type":
-
                   "text/plain; charset=utf-8"
               }
             }
           );
         }
-
-        return appPage
-
-          ? attachMapModule(response)
-
-          : response;
 
       })()
     );
