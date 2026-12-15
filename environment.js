@@ -2,13 +2,18 @@
 "use strict";
 
 /*
- * AllWays v3.1
+ * AllWays v3.3
  *
- * Local OSM walking network
- * Local interpolated terrain model
- * Multiple walking course comparison
- * Start and end markers
- * Compatible with v3.0 UI
+ * Multi-origin route generation
+ * Spatially distributed start points
+ * Dijkstra graph search
+ * Length-based path overlap
+ * Route diversity optimization
+ * Walking distance preferences
+ * Local terrain analysis
+ * Start / End markers
+ *
+ * No manually registered courses.
  */
 
 (() => {
@@ -18,6 +23,28 @@
   const center = [36.3606715, 127.3579523];
 
   const green = "#285C43";
+
+  const CONFIG = {
+
+    maxOrigins: 16,
+
+    minOriginSpacing: 55,
+
+    maxRouteDistance: 850,
+
+    targetDistances: [100, 150, 220, 300, 430, 550],
+
+    candidatesPerTarget: 2,
+
+    maxCandidates: 192,
+
+    duplicateThreshold: 0.85,
+
+    comparisonOverlap: 0.60,
+
+    walkingSpeed: 55
+
+  };
 
   let paths = [];
   let routes = [];
@@ -35,6 +62,7 @@
 
   let revision = 0;
 
+
   // =====================================
   // Geographic distance
   // =====================================
@@ -44,14 +72,21 @@
     const r = Math.PI / 180;
 
     const h =
+
       Math.sin((b[0] - a[0]) * r / 2) ** 2 +
+
       Math.cos(a[0] * r) *
+
       Math.cos(b[0] * r) *
+
       Math.sin((b[1] - a[1]) * r / 2) ** 2;
 
     return 12742000 *
+
       Math.asin(Math.sqrt(Math.min(1, h)));
+
   }
+
 
   // =====================================
   // Load external resources
@@ -62,12 +97,15 @@
     return new Promise((resolve, reject) => {
 
       const element = document.createElement(
+
         css ? "link" : "script"
+
       );
 
       if (css) {
 
         element.rel = "stylesheet";
+
         element.href = url;
 
       } else {
@@ -81,7 +119,9 @@
         element.remove();
 
         reject(
+
           new Error("Resource timeout: " + url)
+
         );
 
       }, 15000);
@@ -89,6 +129,7 @@
       element.onload = () => {
 
         clearTimeout(timer);
+
         resolve();
 
       };
@@ -96,10 +137,13 @@
       element.onerror = () => {
 
         clearTimeout(timer);
+
         element.remove();
 
         reject(
+
           new Error("Resource unavailable: " + url)
+
         );
 
       };
@@ -107,10 +151,12 @@
       document.head.appendChild(element);
 
     });
+
   }
 
+
   // =====================================
-  // Leaflet
+  // Leaflet library
   // =====================================
 
   function mapLibrary() {
@@ -119,25 +165,32 @@
 
       leaflet = (async () => {
 
-        for (const cdn of [
+        const cdns = [
 
           "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/",
 
           "https://unpkg.com/leaflet@1.9.4/dist/"
 
-        ]) {
+        ];
+
+        for (const cdn of cdns) {
 
           try {
 
             await resource(
+
               cdn + "leaflet.css",
+
               true
+
             );
 
             if (!window.L) {
 
               await resource(
+
                 cdn + "leaflet.js"
+
               );
 
             }
@@ -149,11 +202,10 @@
             console.warn(error);
 
           }
+
         }
 
-        throw new Error(
-          "Map library unavailable"
-        );
+        throw new Error("Map library unavailable");
 
       })().catch(error => {
 
@@ -162,13 +214,16 @@
         throw error;
 
       });
+
     }
 
     return leaflet;
+
   }
 
+
   // =====================================
-  // Create real map
+  // Map
   // =====================================
 
   function makeMap(id) {
@@ -200,13 +255,49 @@
     ).addTo(map);
 
     return map;
+
   }
 
+
   // =====================================
-  // Walking network construction
+  // Unique undirected edge identifier
   // =====================================
 
-  function generateRoutes(paths) {
+  function edgeKey(a, b) {
+
+    const x = String(a);
+
+    const y = String(b);
+
+    return x < y
+
+      ? x + ":" + y
+
+      : y + ":" + x;
+
+  }
+
+
+  // =====================================
+  // Coordinate key
+  // =====================================
+
+  function pointKey(point) {
+
+    return point[0].toFixed(7) +
+
+      "," +
+
+      point[1].toFixed(7);
+
+  }
+
+
+  // =====================================
+  // Build walking graph
+  // =====================================
+
+  function buildGraph(ways) {
 
     const graph = new Map();
 
@@ -221,15 +312,22 @@
           edges: []
 
         });
+
       }
+
     }
 
-    for (const way of paths) {
+    for (const way of ways) {
 
       if (
+
         !Array.isArray(way.nodes) ||
+
         !Array.isArray(way.points)
+
       ) continue;
+
+      const tags = way.tags || {};
 
       for (let i = 1; i < way.nodes.length; i++) {
 
@@ -243,17 +341,15 @@
 
         if (!p || !q || a === b) continue;
 
+        const d = distance(p, q);
+
+        if (!Number.isFinite(d) || d <= 0) continue;
+
         add(a, p);
 
         add(b, q);
 
-        const d = distance(p, q);
-
-        if (!Number.isFinite(d) || d <= 0) {
-          continue;
-        }
-
-        const tags = way.tags || {};
+        const key = edgeKey(a, b);
 
         if (tags["oneway:foot"] !== "-1") {
 
@@ -263,14 +359,18 @@
 
             d,
 
-            tags
+            tags,
+
+            key
 
           });
+
         }
 
         if (
 
           !["yes", "1", "true"]
+
             .includes(tags["oneway:foot"])
 
         ) {
@@ -281,187 +381,570 @@
 
             d,
 
-            tags
+            tags,
+
+            key
 
           });
+
         }
+
       }
+
     }
 
-    if (!graph.size) return [];
+    return graph;
 
-    const starts = [...graph.keys()].sort(
+  }
 
-      (a, b) =>
 
-        distance(graph.get(a).p, center) -
+  // =====================================
+  // Spatially distributed origins
+  // Farthest-point sampling
+  // =====================================
 
-        distance(graph.get(b).p, center)
+  function selectOrigins(graph) {
+
+    const keys = [...graph.keys()];
+
+    if (!keys.length) return [];
+
+    keys.sort((a, b) =>
+
+      distance(graph.get(a).p, center) -
+
+      distance(graph.get(b).p, center)
 
     );
 
-    let best = [];
+    const origins = [keys[0]];
 
-    // =====================================
-    // Dijkstra shortest path search
-    // =====================================
+    const used = new Set(origins);
 
-    for (const start of starts.slice(0, 30)) {
+    while (origins.length < CONFIG.maxOrigins) {
 
-      const dist = new Map([[start, 0]]);
+      let best = null;
 
-      const prev = new Map();
+      let bestDistance = -1;
 
-      const done = new Set();
+      for (const key of keys) {
 
-      while (true) {
+        if (used.has(key)) continue;
 
-        let u = null;
+        if (!graph.get(key).edges.length) continue;
 
-        let min = Infinity;
+        const point = graph.get(key).p;
 
-        for (const [key, d] of dist) {
+        const nearest = Math.min(
 
-          if (!done.has(key) && d < min) {
+          ...origins.map(origin =>
 
-            u = key;
+            distance(
 
-            min = d;
+              point,
 
-          }
-        }
+              graph.get(origin).p
 
-        if (u === null || min > 850) break;
-
-        done.add(u);
-
-        for (const edge of graph.get(u).edges) {
-
-          const d = min + edge.d;
-
-          if (
-
-            d < (dist.get(edge.to) ?? Infinity)
-
-          ) {
-
-            dist.set(edge.to, d);
-
-            prev.set(edge.to, {
-
-              from: u,
-
-              tags: edge.tags
-
-            });
-          }
-        }
-      }
-
-      // =====================================
-      // Generate candidate walking courses
-      // =====================================
-
-      const used = new Set();
-
-      const out = [];
-
-      for (const target of [150, 280, 430]) {
-
-        const goals = [...done]
-
-          .filter(key =>
-
-            dist.get(key) >= 50 &&
-
-            !used.has(key)
+            )
 
           )
 
-          .sort((a, b) =>
+        );
 
-            Math.abs(dist.get(a) - target) -
+        if (nearest > bestDistance) {
 
-            Math.abs(dist.get(b) - target)
+          best = key;
 
-          );
+          bestDistance = nearest;
 
-        for (const goal of goals.slice(0, 8)) {
-
-          used.add(goal);
-
-          let key = goal;
-
-          const points = [];
-
-          let stairs = false;
-
-          let known = true;
-
-          while (key !== start) {
-
-            points.push(
-              graph.get(key).p
-            );
-
-            const edge = prev.get(key);
-
-            if (!edge) break;
-
-            stairs ||=
-
-              edge.tags.highway === "steps";
-
-            known &&=
-
-              edge.tags.steps === "no" &&
-
-              edge.tags.highway !== "steps";
-
-            key = edge.from;
-          }
-
-          if (key !== start) continue;
-
-          points.push(
-            graph.get(start).p
-          );
-
-          points.reverse();
-
-          out.push({
-
-            points,
-
-            distance: dist.get(goal),
-
-            steps: stairs
-
-              ? true
-
-              : known
-
-                ? false
-
-                : null,
-
-            description:
-              "Mapped walking course"
-
-          });
         }
-      }
-
-      if (out.length > best.length) {
-
-        best = out;
 
       }
 
-      if (out.length >= 24) break;
+      if (
+
+        best === null ||
+
+        bestDistance < CONFIG.minOriginSpacing
+
+      ) break;
+
+      origins.push(best);
+
+      used.add(best);
+
     }
 
-    return best.map((route, i) => ({
+    return origins;
+
+  }
+
+
+  // =====================================
+  // Dijkstra shortest-path search
+  // =====================================
+
+  function dijkstra(graph, start, stairFree = false) {
+
+    const dist = new Map([[start, 0]]);
+
+    const prev = new Map();
+
+    const done = new Set();
+
+    while (true) {
+
+      let u = null;
+
+      let min = Infinity;
+
+      for (const [key, d] of dist) {
+
+        if (!done.has(key) && d < min) {
+
+          u = key;
+
+          min = d;
+
+        }
+
+      }
+
+      if (
+
+        u === null ||
+
+        min > CONFIG.maxRouteDistance
+
+      ) break;
+
+      done.add(u);
+
+      for (const edge of graph.get(u).edges) {
+
+        if (stairFree && (
+
+          edge.tags.highway === "steps" ||
+
+          edge.tags.steps !== "no"
+
+        )) continue;
+
+        const d = min + edge.d;
+
+        if (
+
+          d <= CONFIG.maxRouteDistance &&
+
+          d < (dist.get(edge.to) ?? Infinity)
+
+        ) {
+
+          dist.set(edge.to, d);
+
+          prev.set(edge.to, {
+
+            from: u,
+
+            tags: edge.tags,
+
+            key: edge.key,
+
+            d: edge.d
+
+          });
+
+        }
+
+      }
+
+    }
+
+    return { dist, prev, done };
+
+  }
+
+
+  // =====================================
+  // Reconstruct path
+  // =====================================
+
+  function reconstruct(graph, start, goal, search) {
+
+    const { dist, prev } = search;
+
+    let key = goal;
+
+    const points = [];
+
+    const edges = [];
+
+    let stairs = false;
+
+    let known = true;
+
+    while (key !== start) {
+
+      const node = graph.get(key);
+
+      if (!node) return null;
+
+      points.push(node.p);
+
+      const edge = prev.get(key);
+
+      if (!edge) return null;
+
+      stairs ||= edge.tags.highway === "steps" ||
+
+        edge.tags.steps === "yes";
+
+      known &&=
+
+        edge.tags.steps === "no" &&
+
+        edge.tags.highway !== "steps";
+
+      edges.push({
+
+        key: edge.key,
+
+        d: edge.d
+
+      });
+
+      key = edge.from;
+
+    }
+
+    points.push(graph.get(start).p);
+
+    points.reverse();
+
+    edges.reverse();
+
+    if (points.length < 2) return null;
+
+    return {
+
+      points,
+
+      edges,
+
+      distance: dist.get(goal),
+
+      origin: start,
+
+      destination: goal,
+
+      steps: stairs
+
+        ? true
+
+        : known
+
+          ? false
+
+          : null,
+
+      description: "Mapped walking course"
+
+    };
+
+  }
+
+
+  // =====================================
+  // Edge lengths
+  // =====================================
+
+  function routeEdges(route) {
+
+    const result = new Map();
+
+    if (Array.isArray(route.edges)) {
+
+      for (const edge of route.edges) {
+
+        result.set(edge.key, edge.d);
+
+      }
+
+      return result;
+
+    }
+
+    for (let i = 1; i < route.points.length; i++) {
+
+      const a = route.points[i - 1];
+
+      const b = route.points[i];
+
+      result.set(
+
+        edgeKey(pointKey(a), pointKey(b)),
+
+        distance(a, b)
+
+      );
+
+    }
+
+    return result;
+
+  }
+
+
+  // =====================================
+  // Length-weighted path overlap
+  // =====================================
+
+  function overlap(a, b) {
+
+    const aa = routeEdges(a);
+
+    const bb = routeEdges(b);
+
+    let shared = 0;
+
+    let totalA = 0;
+
+    let totalB = 0;
+
+    for (const [key, length] of aa) {
+
+      totalA += length;
+
+      if (bb.has(key)) {
+
+        shared += Math.min(
+
+          length,
+
+          bb.get(key)
+
+        );
+
+      }
+
+    }
+
+    for (const length of bb.values()) {
+
+      totalB += length;
+
+    }
+
+    return shared /
+
+      Math.max(1, Math.min(totalA, totalB));
+
+  }
+
+
+  // =====================================
+  // Spatial separation
+  // =====================================
+
+  function midpoint(route) {
+
+    let travelled = 0;
+
+    const target = route.distance / 2;
+
+    for (let i = 1; i < route.points.length; i++) {
+
+      const a = route.points[i - 1];
+
+      const b = route.points[i];
+
+      const d = distance(a, b);
+
+      if (travelled + d >= target && d > 0) {
+
+        const t = (target - travelled) / d;
+
+        return [
+
+          a[0] + (b[0] - a[0]) * t,
+
+          a[1] + (b[1] - a[1]) * t
+
+        ];
+
+      }
+
+      travelled += d;
+
+    }
+
+    return route.points[
+
+      Math.floor(route.points.length / 2)
+
+    ];
+
+  }
+
+
+  // =====================================
+  // Generate diverse candidate courses
+  // =====================================
+
+  function generateRoutes(ways) {
+
+    const graph = buildGraph(ways);
+
+    if (!graph.size) return [];
+
+    const origins = selectOrigins(graph);
+
+    const groups = [];
+
+    for (const start of origins) {
+
+      for (const stairFree of [false, true]) {
+
+        const search = dijkstra(
+
+          graph,
+
+          start,
+
+          stairFree
+
+        );
+
+        const usedGoals = new Set();
+
+        const candidates = [];
+
+        for (const target of CONFIG.targetDistances) {
+
+          const goals = [...search.done]
+
+            .filter(goal =>
+
+              !usedGoals.has(goal) &&
+
+              search.dist.get(goal) >= 70 &&
+
+              Math.abs(
+
+                search.dist.get(goal) - target
+
+              ) <= Math.max(40, target * 0.25)
+
+            )
+
+            .sort((a, b) =>
+
+              Math.abs(search.dist.get(a) - target) -
+
+              Math.abs(search.dist.get(b) - target)
+
+            );
+
+          let count = 0;
+
+          for (const goal of goals) {
+
+            if (count >= CONFIG.candidatesPerTarget) break;
+
+            const route = reconstruct(
+
+              graph,
+
+              start,
+
+              goal,
+
+              search
+
+            );
+
+            if (!route) continue;
+
+            const duplicate = candidates.some(other =>
+
+              overlap(route, other) >=
+
+                CONFIG.duplicateThreshold &&
+
+              Math.abs(route.distance - other.distance) <= 35
+
+            );
+
+            if (duplicate) continue;
+
+            candidates.push(route);
+
+            usedGoals.add(goal);
+
+            count++;
+
+          }
+
+        }
+
+        if (candidates.length) {
+
+          groups.push(candidates);
+
+        }
+
+      }
+
+    }
+
+    // Interleave origins instead of filling
+    // the entire candidate list from one area.
+
+    const result = [];
+
+    let round = 0;
+
+    while (result.length < CONFIG.maxCandidates) {
+
+      let found = false;
+
+      for (const group of groups) {
+
+        const route = group[round];
+
+        if (!route) continue;
+
+        found = true;
+
+        const duplicate = result.some(other =>
+
+          route.steps === other.steps &&
+
+          overlap(route, other) >=
+
+            CONFIG.duplicateThreshold &&
+
+          Math.abs(route.distance - other.distance) <= 35
+
+        );
+
+        if (!duplicate) {
+
+          result.push(route);
+
+        }
+
+        if (result.length >= CONFIG.maxCandidates) break;
+
+      }
+
+      if (!found) break;
+
+      round++;
+
+    }
+
+    return result.map((route, i) => ({
 
       ...route,
 
@@ -470,7 +953,9 @@
       name: "Course " + (i + 1)
 
     }));
+
   }
+
 
   // =====================================
   // Local data loading
@@ -485,6 +970,7 @@
       element.textContent = message;
 
     }
+
   }
 
   async function data() {
@@ -523,9 +1009,7 @@
 
         if (!Array.isArray(json.elements)) {
 
-          throw new Error(
-            "Invalid walking path data"
-          );
+          throw new Error("Invalid walking path data");
 
         }
 
@@ -537,8 +1021,7 @@
 
             Array.isArray(way.nodes) &&
 
-            way.geometry.length ===
-              way.nodes.length &&
+            way.geometry.length === way.nodes.length &&
 
             way.geometry.length >= 2
 
@@ -572,11 +1055,7 @@
 
         if (!routes.length) {
 
-          throw new Error(
-
-            "No connected walking courses"
-
-          );
+          throw new Error("No connected walking courses");
 
         }
 
@@ -589,6 +1068,7 @@
         console.warn(error);
 
         return;
+
       }
 
       status("Analyzing local terrain...");
@@ -597,9 +1077,7 @@
 
         if (!window.AllWaysSlope) {
 
-          await resource(
-            "./slope.js?v=2.2"
-          );
+          await resource("./slope.js?v=2.2");
 
         }
 
@@ -615,11 +1093,9 @@
 
       }
 
-      const known = routes.filter(
+      const known = routes.filter(route =>
 
-        route =>
-
-          route.slope?.coverage >= 0.999
+        route.slope?.coverage >= 0.999
 
       ).length;
 
@@ -644,7 +1120,9 @@
     });
 
     return task;
+
   }
+
 
   // =====================================
   // Home walking network
@@ -664,13 +1142,143 @@
 
         color: "#718471",
 
-        weight: 3.5,
+        weight: 3,
 
-        opacity: 0.85
+        opacity: 0.75
 
       }).addTo(layer);
+
     }
+
   }
+
+
+  // =====================================
+  // Walking distance preference
+  // =====================================
+
+  function installDistancePreference() {
+
+    if ($("aw33-distance")) return;
+
+    const screen = $("preferences");
+
+    const find = $("find-button");
+
+    if (!screen || !find) return;
+
+    const group = document.createElement("fieldset");
+
+    group.id = "aw33-distance";
+
+    group.className = "aw33-distance";
+
+    group.innerHTML = `
+
+      <legend>Walking distance</legend>
+
+      <div class="aw33-distance-options">
+
+        <label>
+
+          <input type="radio"
+
+            name="aw33-length"
+
+            value="any"
+
+            checked>
+
+          <span>Any</span>
+
+        </label>
+
+        <label>
+
+          <input type="radio"
+
+            name="aw33-length"
+
+            value="short">
+
+          <span>Short</span>
+
+          <small>Under 200 m</small>
+
+        </label>
+
+        <label>
+
+          <input type="radio"
+
+            name="aw33-length"
+
+            value="medium">
+
+          <span>Medium</span>
+
+          <small>200–400 m</small>
+
+        </label>
+
+        <label>
+
+          <input type="radio"
+
+            name="aw33-length"
+
+            value="long">
+
+          <span>Long</span>
+
+          <small>Over 400 m</small>
+
+        </label>
+
+      </div>
+
+    `;
+
+    find.before(group);
+
+    let saved = "any";
+
+    try {
+
+      saved = localStorage.getItem(
+
+        "allways.walkingDistance"
+
+      ) || "any";
+
+    } catch (_) {}
+
+    group.querySelectorAll("input")
+
+      .forEach(input => {
+
+        input.checked = input.value === saved;
+
+        input.addEventListener("change", () => {
+
+          try {
+
+            localStorage.setItem(
+
+              "allways.walkingDistance",
+
+              input.value
+
+            );
+
+          } catch (_) {}
+
+        });
+
+      });
+
+  }
+
 
   // =====================================
   // Read user preferences
@@ -680,30 +1288,63 @@
 
     const p = {};
 
-    document.querySelectorAll(
+    document.querySelectorAll("[data-pref]")
 
-      "[data-pref]"
+      .forEach(element => {
 
-    ).forEach(element => {
+        p[element.dataset.pref] =
 
-      p[element.dataset.pref] =
+          element.checked && !element.disabled;
 
-        element.checked &&
+      });
 
-        !element.disabled;
+    p.priority = document.querySelector(
 
-    });
+      'input[name="priority"]:checked'
 
-    p.priority =
+    )?.value || "shortest";
 
-      document.querySelector(
+    p.walkingDistance = document.querySelector(
 
-        'input[name="priority"]:checked'
+      'input[name="aw33-length"]:checked'
 
-      )?.value || "shortest";
+    )?.value || "any";
 
     return p;
+
   }
+
+
+  // =====================================
+  // Filter walking distance
+  // =====================================
+
+  function matchesDistance(route, preference) {
+
+    const d = route.distance;
+
+    if (preference === "short") {
+
+      return d < 200;
+
+    }
+
+    if (preference === "medium") {
+
+      return d >= 200 && d <= 400;
+
+    }
+
+    if (preference === "long") {
+
+      return d > 400;
+
+    }
+
+    return true;
+
+  }
+
 
   // =====================================
   // Home interface
@@ -713,11 +1354,7 @@
 
     const home = $("home");
 
-    const field = home.querySelector(
-
-      ".field-group"
-
-    );
+    const field = home.querySelector(".field-group");
 
     for (const id of [
 
@@ -739,13 +1376,9 @@
 
     }
 
-    const panel = document.createElement(
+    const panel = document.createElement("section");
 
-      "section"
-
-    );
-
-    panel.id = "aw31-home-panel";
+    panel.id = "aw33-home-panel";
 
     panel.innerHTML = `
 
@@ -783,7 +1416,7 @@
 
           id="aw22-gps">
 
-          My Location
+          My location
 
         </button>
 
@@ -793,7 +1426,7 @@
 
           id="aw22-retry">
 
-          Reload Data
+          Reload data
 
         </button>
 
@@ -807,9 +1440,7 @@
 
       <small>
 
-        Path data: OpenStreetMap contributors
-
-        (ODbL).
+        Path data: OpenStreetMap contributors (ODbL).
 
         Terrain: NGII interpolated model.
 
@@ -823,31 +1454,7 @@
 
     $("aw22-gps").onclick = locate;
 
-    const helper = $("preferences")
-
-      .querySelector(".helper-text");
-
-    if (helper) {
-
-      helper.textContent =
-
-        "Local path and terrain data are used for route estimates.";
-
-    }
-
-    const notice = home.querySelector(
-
-      ".notice p"
-
-    );
-
-    if (notice) {
-
-      notice.textContent =
-
-        "Automatically generated walking courses, not field-verified tracks.";
-
-    }
+    installDistancePreference();
 
     $("find-button").onclick = () => {
 
@@ -857,21 +1464,11 @@
 
     };
 
-    const version = document.querySelector(
-
-      ".menu-about small"
-
-    );
-
-    if (version) {
-
-      version.textContent = "AllWays · v3.1";
-
-    }
   }
 
+
   // =====================================
-  // GPS location
+  // GPS
   // =====================================
 
   function locate() {
@@ -881,6 +1478,7 @@
       status("Location unavailable.");
 
       return;
+
     }
 
     navigator.geolocation.getCurrentPosition(
@@ -948,35 +1546,388 @@
       }
 
     );
+
   }
 
+
   // =====================================
-  // Course comparison design
+  // Terrain validity
   // =====================================
 
-  function installComparisonStyles() {
+  function validTerrain(route) {
 
-    if ($("aw31-styles")) return;
+    return Boolean(
 
-    const style = document.createElement(
+      route.slope &&
 
-      "style"
+      route.slope.coverage >= 0.999 &&
+
+      Number.isFinite(route.slope.averageGrade) &&
+
+      Number.isFinite(route.slope.maximumGrade)
 
     );
 
-    style.id = "aw31-styles";
+  }
+
+
+  // =====================================
+  // Preference cost
+  // =====================================
+
+  function preferenceCost(route, p, maxDistance) {
+
+    let score =
+
+      route.distance /
+
+      Math.max(1, maxDistance) *
+
+      (p.priority === "comfort" ? 0.45 : 1);
+
+    if (p.lowSlope) {
+
+      if (!validTerrain(route)) return Infinity;
+
+      const s = route.slope;
+
+      score +=
+
+        3 * s.averageGrade / 5 +
+
+        4 * s.maximumGrade / 8 +
+
+        5 * (s.distribution?.steep || 0) /
+
+          Math.max(1, route.distance) +
+
+        (s.meanSupport || 0) / 100;
+
+    }
+
+    return score;
+
+  }
+
+
+  // =====================================
+  // Route diversity optimization
+  // =====================================
+
+  function compareCourses(eligible, p) {
+
+    if (!eligible.length) return [];
+
+    const maxDistance = Math.max(
+
+      ...eligible.map(r => r.distance)
+
+    );
+
+    const cost = route =>
+
+      preferenceCost(route, p, maxDistance);
+
+    const ranked = [...eligible]
+
+      .sort((a, b) => cost(a) - cost(b));
+
+    const recommended =
+
+      window.AllWaysSlope?.recommend(
+
+        [...eligible],
+
+        p
+
+      ) || ranked[0];
+
+    const shortest = [...eligible]
+
+      .sort((a, b) => a.distance - b.distance)[0];
+
+    const gentlest = [...eligible]
+
+      .filter(validTerrain)
+
+      .sort((a, b) =>
+
+        a.slope.maximumGrade -
+
+        b.slope.maximumGrade ||
+
+        a.slope.averageGrade -
+
+        b.slope.averageGrade ||
+
+        a.distance - b.distance
+
+      )[0];
+
+    const longest = [...eligible]
+
+      .sort((a, b) => b.distance - a.distance)[0];
+
+    const choices = [{
+
+      route: recommended,
+
+      name: "Recommended"
+
+    }];
+
+    const used = new Set([recommended.id]);
+
+    function diversity(route) {
+
+      const maximumOverlap = Math.max(
+
+        ...choices.map(item =>
+
+          overlap(route, item.route)
+
+        )
+
+      );
+
+      const separation = Math.min(
+
+        ...choices.map(item =>
+
+          distance(
+
+            midpoint(route),
+
+            midpoint(item.route)
+
+          )
+
+        )
+
+      );
+
+      return {
+
+        overlap: maximumOverlap,
+
+        spatial: Math.min(1, separation / 200)
+
+      };
+
+    }
+
+    function chooseCandidate(threshold) {
+
+      return ranked
+
+        .filter(route => !used.has(route.id))
+
+        .map(route => {
+
+          const d = diversity(route);
+
+          return {
+
+            route,
+
+            overlap: d.overlap,
+
+            score:
+
+              cost(route) +
+
+              3 * d.overlap -
+
+              0.85 * d.spatial
+
+          };
+
+        })
+
+        .filter(item =>
+
+          item.overlap <= threshold
+
+        )
+
+        .sort((a, b) => a.score - b.score)[0]
+
+        ?.route;
+
+    }
+
+    while (choices.length < 3) {
+
+      const route = chooseCandidate(
+
+        CONFIG.comparisonOverlap
+
+      ) || chooseCandidate(0.80);
+
+      if (!route) break;
+
+      used.add(route.id);
+
+      let name = "Alternative walk";
+
+      if (route.id === shortest?.id) {
+
+        name = "Short walk";
+
+      } else if (route.id === gentlest?.id) {
+
+        name = "Gentle walk";
+
+      } else if (route.id === longest?.id) {
+
+        name = "Long walk";
+
+      } else if (choices.length === 1) {
+
+        name = "Alternative A";
+
+      } else {
+
+        name = "Alternative B";
+
+      }
+
+      choices.push({ route, name });
+
+    }
+
+    return choices;
+
+  }
+
+
+  // =====================================
+  // Styles
+  // =====================================
+
+  function installStyles() {
+
+    if ($("aw33-styles")) return;
+
+    const style = document.createElement("style");
+
+    style.id = "aw33-styles";
 
     style.textContent = `
 
+      .aw33-distance {
+
+        border: 0;
+
+        padding: 0;
+
+        margin: 24px 0 32px;
+
+        min-width: 0;
+
+      }
+
+      .aw33-distance legend {
+
+        font-size: 19px;
+
+        font-weight: 650;
+
+        color: #173F2D;
+
+        margin-bottom: 14px;
+
+      }
+
+      .aw33-distance-options {
+
+        display: grid;
+
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+
+        gap: 8px;
+
+      }
+
+      .aw33-distance-options label {
+
+        position: relative;
+
+        display: flex;
+
+        flex-direction: column;
+
+        justify-content: center;
+
+        min-height: 64px;
+
+        padding: 12px 14px;
+
+        border: 1px solid #D9DFD4;
+
+        border-radius: 8px;
+
+        cursor: pointer;
+
+        color: #173F2D;
+
+      }
+
+      .aw33-distance-options label:has(input:checked) {
+
+        background: #E5EDE1;
+
+        border-color: #285C43;
+
+      }
+
+      .aw33-distance-options input {
+
+        position: absolute;
+
+        width: 1px;
+
+        height: 1px;
+
+        opacity: 0;
+
+      }
+
+      .aw33-distance-options label:focus-within {
+
+        outline: 2px solid #285C43;
+
+        outline-offset: 3px;
+
+      }
+
+      .aw33-distance-options span {
+
+        font-size: 15px;
+
+        font-weight: 600;
+
+      }
+
+      .aw33-distance-options small {
+
+        margin-top: 3px;
+
+        font-size: 11px;
+
+        font-weight: 400;
+
+        color: #6D796F;
+
+      }
+
       .aw31-comparison-title {
 
-        font-size: 21px;
+        font-size: 19px;
 
         font-weight: 650;
 
         margin: 0 0 12px;
-
-        letter-spacing: -0.025em;
 
         color: #173F2D;
 
@@ -986,17 +1937,17 @@
 
         display: grid;
 
-        gap: 9px;
+        gap: 8px;
 
-        margin: 16px 0 24px;
+        margin: 12px 0 24px;
 
       }
 
       .aw31-choice {
 
-        width: 100%;
-
         display: flex;
+
+        width: 100%;
 
         align-items: center;
 
@@ -1004,19 +1955,19 @@
 
         gap: 12px;
 
-        padding: 17px 16px;
+        text-align: left;
 
-        border: 1px solid #D9DFD4;
+        padding: 16px;
 
         background: transparent;
 
-        border-radius: 8px;
+        border: 1px solid #D9DFD4;
 
-        color: #173F2D;
+        border-radius: 8px;
 
         font-family: inherit;
 
-        text-align: left;
+        color: #173F2D;
 
         cursor: pointer;
 
@@ -1024,9 +1975,9 @@
 
       .aw31-choice[aria-pressed="true"] {
 
-        border-color: #285C43;
-
         background: #E5EDE1;
+
+        border-color: #285C43;
 
       }
 
@@ -1038,29 +1989,27 @@
 
         font-weight: 650;
 
-        line-height: 1.35;
-
       }
 
       .aw31-choice-meta {
 
         display: block;
 
-        margin-top: 5px;
+        margin-top: 4px;
 
         font-size: 12px;
 
-        color: #6D796F;
-
         font-weight: 400;
+
+        color: #6D796F;
 
       }
 
       .aw31-choice-grade {
 
-        flex-shrink: 0;
-
         text-align: right;
+
+        flex-shrink: 0;
 
       }
 
@@ -1068,7 +2017,7 @@
 
         display: block;
 
-        font-size: 21px;
+        font-size: 22px;
 
         line-height: 1.2;
 
@@ -1082,9 +2031,9 @@
 
         font-size: 11px;
 
-        color: #6D796F;
-
         font-weight: 400;
+
+        color: #6D796F;
 
       }
 
@@ -1114,184 +2063,23 @@
 
       }
 
-      .aw31-comparison-note {
+      #recommendation .journey-panel,
 
-        font-size: 12px !important;
+      #recommendation #preference-summary {
 
-        line-height: 1.5;
-
-        color: #6D796F;
-
-        margin: 8px 0 16px;
+        display: none !important;
 
       }
 
     `;
 
     document.head.appendChild(style);
+
   }
 
-  // =====================================
-  // Compare actual candidate courses
-  // =====================================
-
-  function compareCourses(eligible, preferences) {
-
-    const shortest = [...eligible].sort(
-
-      (a, b) => a.distance - b.distance
-
-    )[0];
-
-    const recommended =
-
-      window.AllWaysSlope?.recommend(
-
-        [...eligible],
-
-        preferences
-
-      ) || shortest;
-
-    const gentlest = [...eligible]
-
-      .filter(route =>
-
-        route.slope?.coverage >= 0.999 &&
-
-        Number.isFinite(
-
-          route.slope.averageGrade
-
-        ) &&
-
-        Number.isFinite(
-
-          route.slope.maximumGrade
-
-        )
-
-      )
-
-      .sort((a, b) =>
-
-        a.slope.maximumGrade -
-
-        b.slope.maximumGrade
-
-        ||
-
-        a.slope.averageGrade -
-
-        b.slope.averageGrade
-
-        ||
-
-        a.distance - b.distance
-
-      )[0];
-
-    const longer = [...eligible].sort(
-
-      (a, b) => b.distance - a.distance
-
-    )[0];
-
-    const choices = [];
-
-    const used = new Set();
-
-    function addChoice(route, name) {
-
-      if (!route) return;
-
-      const key = JSON.stringify(
-
-        route.points
-
-      );
-
-      if (used.has(key)) return;
-
-      used.add(key);
-
-      choices.push({
-
-        route,
-
-        name
-
-      });
-    }
-
-    addChoice(
-
-      recommended,
-
-      "Recommended"
-
-    );
-
-    addChoice(
-
-      shortest,
-
-      "Shortest walk"
-
-    );
-
-    addChoice(
-
-      gentlest,
-
-      "Gentle walk"
-
-    );
-
-    if (choices.length < 3) {
-
-      addChoice(
-
-        longer,
-
-        "Longer walk"
-
-      );
-
-    }
-
-    if (choices.length < 3) {
-
-      const remaining = [...eligible].sort(
-
-        (a, b) =>
-
-          Math.abs(a.distance - 280) -
-
-          Math.abs(b.distance - 280)
-
-      );
-
-      for (const route of remaining) {
-
-        if (choices.length >= 3) break;
-
-        addChoice(
-
-          route,
-
-          "Alternative walk"
-
-        );
-
-      }
-    }
-
-    return choices.slice(0, 3);
-  }
 
   // =====================================
-  // Start and end markers
+  // Endpoint markers
   // =====================================
 
   function drawEndpoints(target, route) {
@@ -1359,10 +2147,12 @@
         className: "aw31-point-label"
 
       });
+
   }
 
+
   // =====================================
-  // Course recommendation
+  // Route search
   // =====================================
 
   async function findRoute() {
@@ -1373,11 +2163,7 @@
 
     const screen = $("recommendation");
 
-    const box = screen.querySelector(
-
-      ".map-placeholder"
-
-    );
+    const box = screen.querySelector(".map-placeholder");
 
     resultMap?.remove();
 
@@ -1422,15 +2208,10 @@
       p.textContent = body;
 
       box.append(h, p);
+
     }
 
-    message(
-
-      "Finding your routes...",
-
-      "Preparing walking courses."
-
-    );
+    message("Finding routes...", "");
 
     try {
 
@@ -1448,38 +2229,32 @@
 
       message(
 
-        "Unable to prepare routes",
+        "Routes unavailable",
 
-        error.message
+        "Please reload map data."
 
       );
 
       return;
-    }
-
-    if (run !== revision || screen.hidden) {
-
-      return;
 
     }
+
+    if (run !== revision || screen.hidden) return;
 
     const p = prefs();
-
-    // =====================================
-    // Check data availability
-    // =====================================
 
     if (pathError || !routes.length) {
 
       message(
 
-        "Route data unavailable",
+        "Routes unavailable",
 
-        "Please reload map data in About & Data."
+        "Reload map data in About & Data."
 
       );
 
       return;
+
     }
 
     if (p.lowSlope && terrainError) {
@@ -1488,73 +2263,50 @@
 
         "Terrain unavailable",
 
-        "Please reload map data in About & Data."
+        "Reload map data in About & Data."
 
       );
 
       return;
+
     }
 
-    // =====================================
-    // Accessibility requirements
-    // =====================================
+    // Apply all selected requirements.
 
     const eligible = routes.filter(route => {
 
       if (
 
-        p.noStairs &&
+        !Array.isArray(route.points) ||
 
-        route.steps !== false
+        route.points.length < 2 ||
 
-      ) {
+        route.distance <= 0
 
-        return false;
+      ) return false;
 
-      }
-
-      if (p.avoidUneven) {
+      if (p.noStairs && route.steps !== false) {
 
         return false;
 
       }
 
-      if (p.lowSlope) {
+      if (p.avoidUneven) return false;
 
-        if (
+      if (p.lowSlope && !validTerrain(route)) {
 
-          !route.slope ||
+        return false;
 
-          route.slope.coverage < 0.999 ||
-
-          !Number.isFinite(
-
-            route.slope.averageGrade
-
-          ) ||
-
-          !Number.isFinite(
-
-            route.slope.maximumGrade
-
-          )
-
-        ) {
-
-          return false;
-
-        }
       }
 
-      return (
+      return matchesDistance(
 
-        Array.isArray(route.points) &&
+        route,
 
-        route.points.length >= 2 &&
-
-        route.distance > 0
+        p.walkingDistance
 
       );
+
     });
 
     if (!eligible.length) {
@@ -1565,55 +2317,44 @@
 
         p.noStairs
 
-          ? "Stair-free access has not been verified for these courses."
+          ? "Stair-free access has not been verified."
 
-          : "Try changing your walking preferences."
+          : "Try another walking distance or preference."
 
       );
 
       return;
+
     }
 
-    const choices = compareCourses(
-
-      eligible,
-
-      p
-
-    );
+    const choices = compareCourses(eligible, p);
 
     if (!choices.length) {
 
       message(
 
-        "No available walk",
+        "No matching walk",
 
-        "Try changing your walking preferences."
+        "Change your preferences."
 
       );
 
       return;
-    }
 
-    installComparisonStyles();
+    }
 
     let selectedIndex = 0;
 
     let renderToken = 0;
 
+
     // =====================================
-    // Render the selected course
+    // Render selected course
     // =====================================
 
     async function renderChoice(index) {
 
-      if (
-
-        run !== revision ||
-
-        screen.hidden
-
-      ) return;
+      if (run !== revision || screen.hidden) return;
 
       const token = ++renderToken;
 
@@ -1627,15 +2368,9 @@
 
       resultMap = null;
 
-      $("route-start").textContent =
+      $("route-start").textContent = "Yurim Park";
 
-        "Yurim Park";
-
-      $("route-destination").textContent =
-
-        choice.name;
-
-      // Preserve existing v3.0 UI IDs.
+      $("route-destination").textContent = choice.name;
 
       box.innerHTML = `
 
@@ -1643,9 +2378,7 @@
 
         <p>
 
-          Automatically generated walking course
-
-          · ${Math.round(route.distance)} m
+          Walking course · ${Math.round(route.distance)} m
 
         </p>
 
@@ -1671,37 +2404,17 @@
 
       `;
 
-      // =====================================
-      // Course selection buttons
-      // =====================================
-
       const comparison = $("aw31-comparison");
 
-      const heading = document.createElement(
+      const heading = document.createElement("div");
 
-        "div"
+      heading.className = "aw31-comparison-title";
 
-      );
-
-      heading.className =
-
-        "aw31-comparison-title";
-
-      heading.textContent =
-
-        choices.length > 1
-
-          ? "Choose a walk"
-
-          : "Available walk";
+      heading.textContent = "Walking courses";
 
       comparison.appendChild(heading);
 
-      const cards = document.createElement(
-
-        "div"
-
-      );
+      const cards = document.createElement("div");
 
       cards.className = "aw31-choices";
 
@@ -1709,37 +2422,27 @@
 
         const r = item.route;
 
-        const meters =
-
-          Math.round(r.distance);
+        const meters = Math.round(r.distance);
 
         const minutes = Math.max(
 
           1,
 
-          Math.ceil(r.distance / 55)
+          Math.ceil(
+
+            r.distance / CONFIG.walkingSpeed
+
+          )
 
         );
 
-        const grade =
+        const grade = validTerrain(r)
 
-          r.slope?.averageGrade;
+          ? r.slope.averageGrade.toFixed(1) + "%"
 
-        const gradeText =
+          : "—";
 
-          r.slope?.coverage >= 0.999 &&
-
-          Number.isFinite(grade)
-
-            ? grade.toFixed(1) + "%"
-
-            : "Unknown";
-
-        const button = document.createElement(
-
-          "button"
-
-        );
+        const button = document.createElement("button");
 
         button.type = "button";
 
@@ -1773,7 +2476,7 @@
 
           <span class="aw31-choice-grade">
 
-            <strong>${gradeText}</strong>
+            <strong>${grade}</strong>
 
             <small>Est. avg. grade</small>
 
@@ -1783,9 +2486,11 @@
 
         button.onclick = () => {
 
-          if (i === selectedIndex) return;
+          if (i !== selectedIndex) {
 
-          renderChoice(i);
+            renderChoice(i);
+
+          }
 
         };
 
@@ -1795,17 +2500,7 @@
 
       comparison.appendChild(cards);
 
-      // =====================================
-      // Actual DEM analysis
-      // =====================================
-
-      if (
-
-        route.slope &&
-
-        window.AllWaysSlope
-
-      ) {
+      if (route.slope && window.AllWaysSlope) {
 
         window.AllWaysSlope.renderPanel(
 
@@ -1823,12 +2518,11 @@
 
       }
 
-      $("preference-summary")
+      $("preference-summary").replaceChildren();
 
-        .replaceChildren();
 
       // =====================================
-      // Render selected route on real map
+      // Actual map and route
       // =====================================
 
       try {
@@ -1845,23 +2539,17 @@
 
         ) return;
 
-        resultMap = makeMap(
-
-          "aw22-result"
-
-        );
+        resultMap = makeMap("aw22-result");
 
         const routeLayer =
 
           L.layerGroup().addTo(resultMap);
 
-        if (
+        // Selected route only.
+        // Other courses can be viewed
+        // using comparison buttons.
 
-          route.slope &&
-
-          window.AllWaysSlope
-
-        ) {
+        if (route.slope && window.AllWaysSlope) {
 
           window.AllWaysSlope.drawSlope(
 
@@ -1877,23 +2565,17 @@
 
           L.polyline(route.points, {
 
-            color: green,
+            color: "#929292",
 
-            weight: 6
+            weight: 6,
+
+            dashArray: "5 7"
 
           }).addTo(routeLayer);
 
         }
 
-        // Actual first and last OSM points.
-
-        drawEndpoints(
-
-          routeLayer,
-
-          route
-
-        );
+        drawEndpoints(routeLayer, route);
 
         resultMap.fitBounds(
 
@@ -1940,11 +2622,15 @@
         }
 
         console.warn(error);
+
       }
+
     }
 
     await renderChoice(0);
+
   }
+
 
   // =====================================
   // Initialization
@@ -1952,12 +2638,15 @@
 
   if (typeof document === "undefined") {
 
-    globalThis.AWGenerateRoutes =
+    globalThis.AWGenerateRoutes = generateRoutes;
 
-      generateRoutes;
+    globalThis.AWOverlap = overlap;
 
     return;
+
   }
+
+  installStyles();
 
   initUI();
 
@@ -1965,11 +2654,7 @@
 
   mapLibrary().then(() => {
 
-    homeMap = makeMap(
-
-      "aw22-map"
-
-    );
+    homeMap = makeMap("aw22-map");
 
     drawHome();
 
@@ -2007,7 +2692,7 @@
 
   console.info(
 
-    "AllWays v3.1 route comparison loaded."
+    "AllWays v3.3 — Diverse walking courses loaded."
 
   );
 
