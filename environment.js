@@ -2631,6 +2631,1259 @@
 
   }
 
+  // =====================================
+  // AllWays v4.0
+  // Fixed-endpoint routing
+  // =====================================
+
+  let pickerMap = null;
+  let pickerLayer = null;
+  let pickerMarkers = null;
+
+  let selectedStart = null;
+  let selectedEnd = null;
+
+  let picking = "start";
+
+  // =====================================
+  // Shortest path with edge penalties
+  // =====================================
+
+  function fixedPath(
+    graph,
+    start,
+    end,
+    preferences,
+    penalties = new Map(),
+    blocked = new Set()
+  ) {
+
+    if (!graph.has(start) || !graph.has(end)) {
+      return null;
+    }
+
+    const costs = new Map([[start, 0]]);
+    const previous = new Map();
+    const visited = new Set();
+
+    while (true) {
+
+      let current = null;
+      let best = Infinity;
+
+      for (const [id, cost] of costs) {
+
+        if (!visited.has(id) && cost < best) {
+          current = id;
+          best = cost;
+        }
+      }
+
+      if (current === null) return null;
+
+      if (current === end) break;
+
+      visited.add(current);
+
+      for (const edge of graph.get(current).edges) {
+
+        if (blocked.has(edge.key)) continue;
+
+        if (preferences.noStairs && (
+          edge.tags.highway === "steps" ||
+          edge.tags.steps !== "no"
+        )) continue;
+
+        const weight =
+          1 + (penalties.get(edge.key) || 0);
+
+        const next = best + edge.d * weight;
+
+        if (next < (costs.get(edge.to) ?? Infinity)) {
+
+          costs.set(edge.to, next);
+
+          previous.set(edge.to, {
+            ...edge,
+            from: current
+          });
+
+        }
+      }
+    }
+
+    const points = [];
+    const edges = [];
+
+    let length = 0;
+    let cursor = end;
+
+    let stairs = false;
+    let verified = true;
+
+    while (cursor !== start) {
+
+      const edge = previous.get(cursor);
+
+      if (!edge) return null;
+
+      points.push(graph.get(cursor).p);
+
+      edges.push({
+        key: edge.key,
+        d: edge.d
+      });
+
+      length += edge.d;
+
+      stairs ||= edge.tags.highway === "steps";
+
+      verified &&=
+        edge.tags.steps === "no" &&
+        edge.tags.highway !== "steps";
+
+      cursor = edge.from;
+    }
+
+    points.push(graph.get(start).p);
+
+    points.reverse();
+    edges.reverse();
+
+    if (length <= 0) return null;
+
+    return {
+
+      points,
+      edges,
+
+      distance: length,
+
+      origin: start,
+      destination: end,
+
+      steps: stairs
+        ? true
+        : verified
+          ? false
+          : null
+
+    };
+
+  }
+
+  // =====================================
+  // Generate alternatives
+  // Same start and same destination
+  // =====================================
+
+  function fixedAlternatives(
+    graph,
+    start,
+    end,
+    preferences
+  ) {
+
+    const first = fixedPath(
+      graph,
+      start,
+      end,
+      preferences
+    );
+
+    if (!first) return [];
+
+    const candidates = [];
+    const keys = new Set();
+
+    function add(route) {
+
+      if (!route) return;
+
+      // Reject excessive detours.
+      if (route.distance > first.distance * 2.2) {
+        return;
+      }
+
+      const key = route.edges
+        .map(edge => edge.key)
+        .join("|");
+
+      if (keys.has(key)) return;
+
+      keys.add(key);
+      candidates.push(route);
+
+    }
+
+    add(first);
+
+    // Penalize previously used edges.
+
+    const penalties = new Map();
+
+    let current = first;
+
+    for (let i = 0; i < 12; i++) {
+
+      for (const edge of current.edges) {
+
+        penalties.set(
+          edge.key,
+          (penalties.get(edge.key) || 0) + 0.8
+        );
+
+      }
+
+      const alternative = fixedPath(
+
+        graph,
+        start,
+        end,
+        preferences,
+        penalties
+
+      );
+
+      if (!alternative) break;
+
+      add(alternative);
+
+      current = alternative;
+
+    }
+
+    // Search for detours around individual
+    // segments of the shortest route.
+
+    const stride = Math.max(
+
+      1,
+      Math.floor(first.edges.length / 12)
+
+    );
+
+    for (
+      let i = 0;
+      i < first.edges.length;
+      i += stride
+    ) {
+
+      add(
+
+        fixedPath(
+
+          graph,
+          start,
+          end,
+          preferences,
+          new Map(),
+          new Set([first.edges[i].key])
+
+        )
+
+      );
+
+    }
+
+    return candidates.map((route, i) => ({
+
+      ...route,
+
+      id: "fixed-" + i,
+
+      name: "Route " + (i + 1)
+
+    }));
+
+  }
+
+  // =====================================
+  // Nearest walking network node
+  // =====================================
+
+  function nearestNode(point) {
+
+    const graph = buildGraph(paths);
+
+    let best = null;
+    let minimum = Infinity;
+
+    for (const [id, node] of graph) {
+
+      const d = distance(point, node.p);
+
+      if (d < minimum) {
+
+        minimum = d;
+
+        best = {
+          id,
+          point: node.p
+        };
+
+      }
+
+    }
+
+    // Do not snap distant off-path taps.
+
+    return minimum <= 35 ? best : null;
+
+  }
+
+  // =====================================
+  // Route input labels
+  // =====================================
+
+  function updatePicker() {
+
+    const startButton = $("aw4-start");
+    const endButton = $("aw4-end");
+
+    startButton.textContent = selectedStart
+      ? "Starting point selected"
+      : "Select starting point";
+
+    endButton.textContent = selectedEnd
+      ? "Destination selected"
+      : "Select destination";
+
+    startButton.classList.toggle(
+      "aw4-active",
+      picking === "start"
+    );
+
+    endButton.classList.toggle(
+      "aw4-active",
+      picking === "end"
+    );
+
+    if (!pickerMarkers) return;
+
+    pickerMarkers.clearLayers();
+
+    function marker(location, title) {
+
+      if (!location) return;
+
+      L.circleMarker(location.point, {
+
+        radius: 7,
+        color: "#FFFFFF",
+        weight: 3,
+        fillColor: "#285C43",
+        fillOpacity: 1
+
+      })
+
+        .addTo(pickerMarkers)
+
+        .bindTooltip(title, {
+
+          permanent: true,
+          direction: "top",
+          className: "aw31-point-label"
+
+        });
+
+    }
+
+    marker(selectedStart, "Start");
+    marker(selectedEnd, "End");
+
+  }
+
+  // =====================================
+  // Initialize map picker
+  // =====================================
+
+  async function preparePicker() {
+
+    if ($("preferences").hidden) return;
+
+    try {
+
+      if (task) await task;
+
+      if (!paths.length) await data();
+
+      await mapLibrary();
+
+      if ($("preferences").hidden) return;
+
+      if (!pickerMap) {
+
+        pickerMap = makeMap("aw4-picker-map");
+
+        pickerLayer =
+          L.layerGroup().addTo(pickerMap);
+
+        pickerMarkers =
+          L.layerGroup().addTo(pickerMap);
+
+        pickerMap.on("click", event => {
+
+          const node = nearestNode([
+
+            event.latlng.lat,
+            event.latlng.lng
+
+          ]);
+
+          if (!node) {
+
+            $("aw4-picker-message").textContent =
+              "Tap a walking path.";
+
+            return;
+
+          }
+
+          $("aw4-picker-message").textContent = "";
+
+          if (picking === "start") {
+
+            selectedStart = node;
+            picking = "end";
+
+          } else {
+
+            selectedEnd = node;
+
+          }
+
+          updatePicker();
+
+        });
+
+      }
+
+      pickerLayer.clearLayers();
+
+      const bounds = [];
+
+      for (const way of paths) {
+
+        L.polyline(way.points, {
+
+          color: "#718471",
+          weight: 4,
+          opacity: 0.85,
+          interactive: false
+
+        }).addTo(pickerLayer);
+
+        bounds.push(...way.points);
+
+      }
+
+      pickerMap.invalidateSize();
+
+      if (bounds.length) {
+
+        pickerMap.fitBounds(bounds, {
+
+          padding: [20, 20],
+          maxZoom: 18
+
+        });
+
+      }
+
+      updatePicker();
+
+    } catch (error) {
+
+      $("aw4-picker-message").textContent =
+        "Map unavailable. Please retry.";
+
+      console.warn(error);
+
+    }
+
+  }
+
+  // =====================================
+  // Select distinct routes
+  // =====================================
+
+  function selectFixedRoutes(candidates, p) {
+
+    const eligible = candidates.filter(route =>
+
+      (!p.noStairs || route.steps === false) &&
+
+      (!p.lowSlope || validTerrain(route))
+
+    );
+
+    if (!eligible.length) return [];
+
+    const shortest = [...eligible].sort(
+
+      (a, b) => a.distance - b.distance
+
+    )[0];
+
+    const recommended =
+
+      window.AllWaysSlope?.recommend(
+
+        [...eligible],
+        p
+
+      ) || shortest;
+
+    const gentlest = [...eligible]
+
+      .filter(validTerrain)
+
+      .sort((a, b) =>
+
+        a.slope.maximumGrade -
+        b.slope.maximumGrade ||
+
+        a.slope.averageGrade -
+        b.slope.averageGrade ||
+
+        a.distance - b.distance
+
+      )[0];
+
+    const result = [];
+    const used = new Set();
+
+    function add(route, name) {
+
+      if (!route || used.has(route.id)) return;
+
+      // Avoid displaying nearly identical
+      // routes as separate options.
+
+      if (result.some(item =>
+
+        overlap(item.route, route) >= 0.92
+
+      )) return;
+
+      used.add(route.id);
+
+      result.push({ route, name });
+
+    }
+
+    add(recommended, "Recommended");
+    add(shortest, "Shortest route");
+    add(gentlest, "Gentler route");
+
+    const remaining = [...eligible].sort(
+
+      (a, b) => a.distance - b.distance
+
+    );
+
+    for (const route of remaining) {
+
+      if (result.length >= 3) break;
+
+      add(
+
+        route,
+        "Alternative route " + result.length
+
+      );
+
+    }
+
+    return result.slice(0, 3);
+
+  }
+
+  // =====================================
+  // Fixed-endpoint recommendation screen
+  // =====================================
+
+  async function findFixedRoute() {
+
+    const message = $("aw4-picker-message");
+
+    if (!selectedStart || !selectedEnd) {
+
+      message.textContent =
+        "Select a starting point and destination.";
+
+      return;
+
+    }
+
+    if (selectedStart.id === selectedEnd.id) {
+
+      message.textContent =
+        "Choose two different points.";
+
+      return;
+
+    }
+
+    const run = ++revision;
+
+    const start = selectedStart.id;
+    const end = selectedEnd.id;
+
+    const preferences = prefs();
+
+    preferences.walkingDistance = "any";
+
+    if (preferences.avoidUneven) {
+
+      message.textContent =
+        "Surface data is unavailable.";
+
+      return;
+
+    }
+
+    saveState();
+
+    showScreen("recommendation");
+
+    const screen = $("recommendation");
+
+    const box = screen.querySelector(
+      ".map-placeholder"
+    );
+
+    resultMap?.remove();
+    resultMap = null;
+
+    box.style.cssText =
+      "display:block;" +
+      "background:transparent;" +
+      "border:0;padding:0;" +
+      "text-align:left;";
+
+    screen.querySelector(".route-stats")
+      .hidden = true;
+
+    screen.querySelector(".primary-button")
+      .disabled = true;
+
+    $("preference-summary").replaceChildren();
+
+    box.textContent = "Finding routes…";
+
+    let candidates = [];
+
+    try {
+
+      if (task) await task;
+
+      if (run !== revision || screen.hidden) return;
+
+      const graph = buildGraph(paths);
+
+      candidates = fixedAlternatives(
+
+        graph,
+        start,
+        end,
+        preferences
+
+      );
+
+      if (candidates.length) {
+
+        if (!window.AllWaysSlope) {
+
+          await resource("./slope.js?v=2.2");
+
+        }
+
+        candidates =
+          await window.AllWaysSlope.analyzeRoutes(
+            candidates
+          );
+
+      }
+
+    } catch (error) {
+
+      console.warn(error);
+
+      if (preferences.lowSlope) {
+        candidates = [];
+      }
+
+    }
+
+    if (run !== revision || screen.hidden) return;
+
+    const choices = selectFixedRoutes(
+
+      candidates,
+      preferences
+
+    );
+
+    if (!choices.length) {
+
+      box.textContent = preferences.noStairs
+
+        ? "No verified stair-free route found."
+
+        : "No matching route found.";
+
+      return;
+
+    }
+
+    let token = 0;
+
+    async function render(index) {
+
+      if (run !== revision || screen.hidden) return;
+
+      const currentToken = ++token;
+
+      const choice = choices[index];
+
+      const route = choice.route;
+
+      resultMap?.remove();
+      resultMap = null;
+
+      const meters = Math.round(route.distance);
+
+      const minutes = Math.max(
+
+        1,
+        Math.ceil(route.distance / 55)
+
+      );
+
+      box.innerHTML = `
+
+        <div class="aw4-route-list"
+          id="aw4-route-list">
+        </div>
+
+        <div id="aw4-result-map"></div>
+
+        <div class="aw4-metrics">
+
+          <div>
+
+            <span>Distance</span>
+
+            <strong>${meters} m</strong>
+
+          </div>
+
+          <div>
+
+            <span>Est. time</span>
+
+            <strong>${minutes} min</strong>
+
+          </div>
+
+        </div>
+
+        <details class="aw4-terrain">
+
+          <summary>Terrain details</summary>
+
+          <div id="aw4-terrain-panel"></div>
+
+        </details>
+
+        <p class="aw4-warning">
+
+          Estimated terrain.
+          Actual conditions may differ.
+
+        </p>
+
+      `;
+
+      const list = $("aw4-route-list");
+
+      choices.forEach((item, i) => {
+
+        const button = document.createElement("button");
+
+        button.type = "button";
+
+        button.className = "aw4-route-option";
+
+        button.textContent = item.name;
+
+        button.setAttribute(
+
+          "aria-pressed",
+          String(index === i)
+
+        );
+
+        button.onclick = () => {
+
+          if (index !== i) render(i);
+
+        };
+
+        list.appendChild(button);
+
+      });
+
+      if (route.slope && window.AllWaysSlope) {
+
+        window.AllWaysSlope.renderPanel(
+
+          $("aw4-terrain-panel"),
+          route
+
+        );
+
+      } else {
+
+        $("aw4-terrain-panel").textContent =
+          "Terrain estimate unavailable.";
+
+      }
+
+      try {
+
+        await mapLibrary();
+
+        if (
+          currentToken !== token ||
+          run !== revision ||
+          screen.hidden
+        ) return;
+
+        resultMap = makeMap("aw4-result-map");
+
+        const routeLayer =
+          L.layerGroup().addTo(resultMap);
+
+        if (route.slope && window.AllWaysSlope) {
+
+          window.AllWaysSlope.drawSlope(
+
+            routeLayer,
+            route
+
+          );
+
+        } else {
+
+          L.polyline(route.points, {
+
+            color: "#929292",
+            weight: 6,
+            dashArray: "5 7"
+
+          }).addTo(routeLayer);
+
+        }
+
+        drawEndpoints(routeLayer, route);
+
+        resultMap.fitBounds(route.points, {
+
+          padding: [45, 45],
+          maxZoom: 19
+
+        });
+
+      } catch (error) {
+
+        if (currentToken !== token) return;
+
+        const map = $("aw4-result-map");
+
+        if (map) {
+
+          map.textContent =
+            "Map temporarily unavailable.";
+
+        }
+
+      }
+
+    }
+
+    await render(0);
+
+  }
+
+  // =====================================
+  // v4.0 interface
+  // =====================================
+
+  function initFixedEndpoints() {
+
+    if ($("aw4-picker")) return;
+
+    const screen = $("preferences");
+
+    // Remove obsolete walking distance UI.
+
+    $("aw33-distance")?.remove();
+
+    // Shortest vs comfortable is now
+    // represented by route alternatives.
+
+    const priority = screen.querySelector(
+      ".priority-fieldset"
+    );
+
+    if (priority) priority.hidden = true;
+
+    const section = document.createElement(
+      "section"
+    );
+
+    section.id = "aw4-picker";
+
+    section.innerHTML = `
+
+      <div class="aw4-endpoint-row">
+
+        <span>From</span>
+
+        <button id="aw4-start"
+          type="button">
+
+          Select starting point
+
+        </button>
+
+      </div>
+
+      <div class="aw4-endpoint-row">
+
+        <span>To</span>
+
+        <button id="aw4-end"
+          type="button">
+
+          Select destination
+
+        </button>
+
+      </div>
+
+      <div id="aw4-picker-map"></div>
+
+      <p id="aw4-picker-message"
+        role="status"></p>
+
+    `;
+
+    screen.querySelector(".option-fieldset")
+      .before(section);
+
+    $("aw4-start").onclick = () => {
+
+      picking = "start";
+      updatePicker();
+
+    };
+
+    $("aw4-end").onclick = () => {
+
+      picking = "end";
+      updatePicker();
+
+    };
+
+    $("find-button").onclick = findFixedRoute;
+
+    const style = document.createElement("style");
+
+    style.textContent = `
+
+      #aw4-picker {
+
+        margin-bottom: 30px;
+
+      }
+
+      .aw4-endpoint-row {
+
+        display: flex;
+        align-items: center;
+
+        min-height: 59px;
+        gap: 15px;
+
+        border-bottom: 1px solid #D9DFD4;
+
+      }
+
+      .aw4-endpoint-row > span {
+
+        width: 42px;
+
+        font-size: 13px;
+        color: #6D796F;
+
+      }
+
+      .aw4-endpoint-row button {
+
+        flex: 1;
+
+        padding: 12px 0;
+
+        border: 0;
+        background: transparent;
+
+        text-align: left;
+        font-size: 15px;
+        font-weight: 450;
+
+        color: #526559;
+
+      }
+
+      .aw4-endpoint-row button.aw4-active {
+
+        color: #173F2D;
+        font-weight: 700;
+
+      }
+
+      #aw4-picker-map,
+      #aw4-result-map {
+
+        height: 350px;
+        width: 100%;
+
+        border-radius: 8px;
+        overflow: hidden;
+
+        z-index: 1;
+
+      }
+
+      #aw4-picker-map {
+
+        margin-top: 20px;
+
+      }
+
+      #aw4-picker-message {
+
+        color: #6D796F;
+
+        font-size: 13px !important;
+
+        min-height: 0;
+
+      }
+
+      #aw4-picker-message:empty {
+
+        display: none;
+
+      }
+
+      .aw4-route-list {
+
+        display: flex;
+        flex-direction: column;
+
+        margin: 0 0 24px;
+
+      }
+
+      .aw4-route-option {
+
+        min-height: 54px;
+
+        display: flex;
+        align-items: center;
+
+        gap: 12px;
+
+        padding: 14px 0;
+
+        background: transparent;
+
+        border: 0;
+
+        border-bottom: 1px solid #D9DFD4;
+
+        text-align: left;
+
+        font-size: 16px;
+
+        color: #657368;
+
+        cursor: pointer;
+
+      }
+
+      .aw4-route-option::before {
+
+        content: "";
+
+        width: 15px;
+        height: 15px;
+
+        border-radius: 50%;
+        border: 1px solid #9DAA9C;
+
+        flex-shrink: 0;
+
+      }
+
+      .aw4-route-option[aria-pressed="true"] {
+
+        color: #173F2D;
+
+        font-weight: 700;
+
+      }
+
+      .aw4-route-option[aria-pressed="true"]::before {
+
+        border: 5px solid #285C43;
+
+      }
+
+      .aw4-metrics {
+
+        display: grid;
+
+        grid-template-columns: 1fr 1fr;
+
+        gap: 24px;
+
+        padding: 24px 0;
+
+      }
+
+      .aw4-metrics span {
+
+        display: block;
+
+        color: #6D796F;
+
+        font-size: 12px;
+
+      }
+
+      .aw4-metrics strong {
+
+        display: block;
+
+        margin-top: 4px;
+
+        font-size: 30px;
+
+        font-weight: 700;
+
+        letter-spacing: -0.04em;
+
+        color: #173F2D;
+
+      }
+
+      .aw4-terrain {
+
+        padding: 18px 0;
+
+        border-top: 1px solid #D9DFD4;
+
+        border-bottom: 1px solid #D9DFD4;
+
+      }
+
+      .aw4-terrain summary {
+
+        font-size: 14px;
+
+        font-weight: 550;
+
+        color: #285C43;
+
+        cursor: pointer;
+
+      }
+
+      .aw4-terrain svg {
+
+        width: 100%;
+
+        max-height: 145px;
+
+      }
+
+      .aw4-warning {
+
+        color: #6D796F;
+
+        font-size: 12px !important;
+
+        margin: 14px 0;
+
+      }
+
+      #recommendation .notice {
+
+        display: none !important;
+
+      }
+
+      #aw33-distance,
+
+      .aw31-comparison-title,
+
+      .aw31-choices {
+
+        display: none !important;
+
+      }
+
+      @media (max-width: 420px) {
+
+        #aw4-picker-map,
+
+        #aw4-result-map {
+
+          height: 300px;
+
+        }
+
+      }
+
+    `;
+
+    document.head.appendChild(style);
+
+    new MutationObserver(() => {
+
+      if (!screen.hidden) {
+
+        requestAnimationFrame(preparePicker);
+
+      }
+
+    }).observe(screen, {
+
+      attributes: true,
+      attributeFilter: ["hidden"]
+
+    });
+
+    if (!screen.hidden) preparePicker();
+
+  }
+
 
   // =====================================
   // Initialization
