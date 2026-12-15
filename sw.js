@@ -1,47 +1,58 @@
 
-/* AllWays v2.2 */
+/*
+ * AllWays v3.0
+ * Service Worker
+ */
 
-const CACHE_NAME = 'allways-v2.2';
+const CACHE_NAME = "allways-v3.0";
 
 const FILES = [
 
-  './',
+  "./",
 
-  './index.html',
+  "./index.html",
 
-  './style.css',
+  "./style.css",
 
-  './app.js',
+  "./app.js",
 
-  './map.js',
+  "./map.js",
 
-  './environment.js',
+  "./environment.js",
 
-  './environment.js?v=2.1',
+  "./environment.js?v=2.2",
 
-  './environment.js?v=2.2',
+  "./slope.js",
 
-  './slope.js',
+  "./slope.js?v=2.2",
 
-  './slope.js?v=2.2',
+  "./terrain.json",
 
-  './terrain.json?v=2.0',
+  "./terrain.json?v=2.0",
 
-  './paths.json?v=2.2'
+  "./paths.json",
+
+  "./paths.json?v=2.2",
+
+  "./ui.js",
+
+  "./ui.js?v=3.0",
+
+  "./icon.svg",
+
+  "./manifest.json"
 
 ];
 
 // =====================================
-// Installation
+// Install
 // =====================================
 
-self.addEventListener('install', event => {
+self.addEventListener("install", event => {
 
   event.waitUntil((async () => {
 
-    const cache = await caches.open(
-      CACHE_NAME
-    );
+    const cache = await caches.open(CACHE_NAME);
 
     await Promise.allSettled(
 
@@ -54,7 +65,9 @@ self.addEventListener('install', event => {
             self.registration.scope
           ),
 
-          {cache:'reload'}
+          {
+            cache: "reload"
+          }
 
         );
 
@@ -66,8 +79,8 @@ self.addEventListener('install', event => {
             request,
             response
           );
-
         }
+
       })
 
     );
@@ -79,23 +92,28 @@ self.addEventListener('install', event => {
 });
 
 // =====================================
-// Delete old caches
+// Activate
 // =====================================
 
-self.addEventListener('activate', event => {
+self.addEventListener("activate", event => {
 
   event.waitUntil((async () => {
 
+    const keys = await caches.keys();
+
     await Promise.all(
 
-      (await caches.keys())
+      keys
 
-        .filter(k =>
-          k.startsWith('allways-') &&
-          k !== CACHE_NAME
+        .filter(key =>
+
+          key.startsWith("allways-") &&
+
+          key !== CACHE_NAME
+
         )
 
-        .map(k => caches.delete(k))
+        .map(key => caches.delete(key))
 
     );
 
@@ -106,38 +124,47 @@ self.addEventListener('activate', event => {
 });
 
 // =====================================
-// Network-first loading
+// Fetch
 // =====================================
 
-self.addEventListener('fetch', event => {
+self.addEventListener("fetch", event => {
 
   const request = event.request;
 
-  if (
-    request.method !== 'GET' ||
-    !request.url.startsWith(
-      self.registration.scope
-    )
-  ) return;
+  if (request.method !== "GET") return;
+
+  const url = new URL(request.url);
+
+  const scope = new URL(
+    self.registration.scope
+  );
+
+  if (url.origin !== scope.origin) return;
+
+  if (!url.pathname.startsWith(scope.pathname)) {
+    return;
+  }
 
   event.respondWith((async () => {
 
-    const cache = await caches.open(
-      CACHE_NAME
-    );
+    const cache = await caches.open(CACHE_NAME);
 
     try {
 
-      const response = await fetch(
-        request,
-        {cache:'no-cache'}
-      );
+      const response = await fetch(request, {
+
+        cache: "no-cache"
+
+      });
 
       if (response.ok) {
 
         await cache.put(
+
           request,
+
           response.clone()
+
         );
 
       }
@@ -146,27 +173,41 @@ self.addEventListener('fetch', event => {
 
     } catch (error) {
 
-      return
+      const cached = await cache.match(request);
 
-        (await cache.match(request))
+      if (cached) return cached;
 
-        ||
+      if (request.mode === "navigate") {
 
-        (
-          request.mode === 'navigate' &&
+        const home = await cache.match(
 
-          await cache.match('./index.html')
-        )
-
-        ||
-
-        new Response(
-
-          'AllWays: resource unavailable.',
-
-          {status:503}
+          new URL(
+            "./index.html",
+            self.registration.scope
+          )
 
         );
+
+        if (home) return home;
+      }
+
+      return new Response(
+
+        "AllWays: resource unavailable.",
+
+        {
+
+          status: 503,
+
+          headers: {
+
+            "Content-Type": "text/plain"
+
+          }
+
+        }
+
+      );
 
     }
 
@@ -175,14 +216,16 @@ self.addEventListener('fetch', event => {
 });
 
 // =====================================
-// Update service worker
+// Update
 // =====================================
 
-self.addEventListener('message', event => {
+self.addEventListener("message", event => {
 
-  if (event.data?.type === 'SKIP_WAITING') {
+  if (event.data?.type === "SKIP_WAITING") {
 
-    self.skipWaiting();
+    event.waitUntil(
+      self.skipWaiting()
+    );
 
   }
 
