@@ -2,14 +2,15 @@
 "use strict";
 
 /*
- * AllWays v1.3
+ * AllWays v1.7
  * Main application
  */
 
 const STORAGE_KEY =
   "allways.phase1.settings.v1";
 
-const SCREEN_IDS = [
+const SCREENS = [
+
   "home",
   "preferences",
   "recommendation",
@@ -18,258 +19,119 @@ const SCREEN_IDS = [
   "wristband"
 ];
 
-const PARKS = {
+const PREFS = {
 
-  eungubi: {
+  lowSlope: "Low Slope Route",
 
-    name: "Eungubi Park",
+  noStairs: "No Stairs",
 
-    isDemo: false,
+  shade: "Shade Route",
 
-    places: [
+  restStops: "Include Rest Stops",
 
-      {
-        id: "unselected",
-        name: "Pending path survey"
-      }
+  widerPaths: "Wider Paths",
 
-    ]
+  avoidUneven: "Avoid Uneven Surfaces"
+};
+
+const $ = id =>
+  document.getElementById(id);
+
+let state = {
+
+  parkId: "yurim",
+
+  preferences: {
+
+    lowSlope: false,
+    noStairs: false,
+    shade: false,
+    restStops: false,
+    widerPaths: false,
+    avoidUneven: false
   },
 
-  demo: {
+  priority: "shortest",
 
-    name: "AllWays Demo Park",
+  guidance: {
 
-    isDemo: true,
-
-    places: [
-
-      {
-        id: "main-gate",
-        name: "Main Entrance"
-      },
-
-      {
-        id: "east-gate",
-        name: "East Entrance"
-      },
-
-      {
-        id: "garden",
-        name: "Flower Garden"
-      },
-
-      {
-        id: "pond",
-        name: "Pond"
-      },
-
-      {
-        id: "rest-area",
-        name: "Rest Area"
-      },
-
-      {
-        id: "visitor-center",
-        name: "Visitor Center"
-      }
-    ]
+    voice: false,
+    vibration: false,
+    led: false
   }
 };
 
-const PREFERENCE_DEFINITIONS = [
+let currentScreen = "home";
+let guidanceBack = "home";
+let toastTimer = null;
+let utterance = null;
+let speechTimer = null;
 
-  {
-    key: "lowSlope",
-    label: "Low Slope Route",
-    type: "Preference"
-  },
-
-  {
-    key: "noStairs",
-    label: "No Stairs",
-    type: "Required"
-  },
-
-  {
-    key: "shade",
-    label: "Shade Route",
-    type: "Preference"
-  },
-
-  {
-    key: "restStops",
-    label: "Include Rest Stops",
-    type: "Preference"
-  },
-
-  {
-    key: "widerPaths",
-    label: "Wider Paths",
-    type: "Preference"
-  },
-
-  {
-    key: "avoidUneven",
-    label: "Avoid Uneven Surfaces",
-    type: "Required"
-  }
-];
-
-const $ =
-  id => document.getElementById(id);
-
-function createDefaultState() {
-
-  return {
-
-    parkId: "eungubi",
-
-    startId: "unselected",
-
-    destinationId: "unselected",
-
-    preferences: {
-
-      lowSlope: false,
-      noStairs: false,
-      shade: false,
-      restStops: false,
-      widerPaths: false,
-      avoidUneven: false
-    },
-
-    priority: "shortest",
-
-    guidance: {
-
-      voice: false,
-      vibration: false,
-      led: false
-    }
-  };
-}
+/* Persistent settings */
 
 function loadState() {
 
-  const defaults =
-    createDefaultState();
-
   try {
 
-    const raw =
-      localStorage.getItem(STORAGE_KEY);
+    const saved = JSON.parse(
 
-    if (!raw) {
-      return defaults;
-    }
+      localStorage.getItem(STORAGE_KEY)
+    );
 
-    const stored = JSON.parse(raw);
+    if (!saved) return;
 
-    if (
-      !stored ||
-      typeof stored !== "object"
+    for (
+      const key of
+      Object.keys(state.preferences)
     ) {
-      return defaults;
-    }
-
-    if (
-      Object.prototype.hasOwnProperty.call(
-        PARKS,
-        stored.parkId
-      )
-    ) {
-
-      defaults.parkId =
-        stored.parkId;
-    }
-
-    const places =
-      PARKS[defaults.parkId].places;
-
-    defaults.startId =
-      places.some(
-        p => p.id === stored.startId
-      )
-        ? stored.startId
-        : places[0].id;
-
-    defaults.destinationId =
-      places.some(
-        p => p.id === stored.destinationId
-      )
-        ? stored.destinationId
-        : places[1]?.id || places[0].id;
-
-    for (const key of Object.keys(
-      defaults.preferences
-    )) {
 
       if (
-        typeof stored.preferences?.[key]
-          === "boolean"
+        typeof saved.preferences?.[key] ===
+        "boolean"
       ) {
 
-        defaults.preferences[key] =
-          stored.preferences[key];
+        state.preferences[key] =
+          saved.preferences[key];
       }
     }
 
-    for (const key of Object.keys(
-      defaults.guidance
-    )) {
+    for (
+      const key of
+      Object.keys(state.guidance)
+    ) {
 
       if (
-        typeof stored.guidance?.[key]
-          === "boolean"
+        typeof saved.guidance?.[key] ===
+        "boolean"
       ) {
 
-        defaults.guidance[key] =
-          stored.guidance[key];
+        state.guidance[key] =
+          saved.guidance[key];
       }
     }
 
     if (
-      ["shortest", "comfort"].includes(
-        stored.priority
-      )
+      ["shortest", "comfort"]
+        .includes(saved.priority)
     ) {
 
-      defaults.priority =
-        stored.priority;
+      state.priority = saved.priority;
     }
-
-    return defaults;
 
   } catch (error) {
 
-    console.warn(
-      "Could not load settings.",
-      error
-    );
-
-    return defaults;
+    console.warn(error);
   }
 }
-
-let state = loadState();
-
-let currentScreen = "home";
-let previousGuidanceScreen = "home";
-let activeTab = "home";
-
-let toastTimer = null;
-let currentUtterance = null;
-let speechTimer = null;
-
-/* Settings storage */
 
 function saveState() {
 
   try {
 
     localStorage.setItem(
+
       STORAGE_KEY,
+
       JSON.stringify(state)
     );
 
@@ -281,81 +143,44 @@ function saveState() {
   }
 }
 
-function showToast(message) {
+function toast(message) {
+
+  const element = $("toast");
+
+  if (!element) return;
 
   clearTimeout(toastTimer);
 
-  $("toast").textContent =
-    message;
+  element.textContent = message;
 
-  $("toast").hidden = false;
+  element.hidden = false;
 
   toastTimer = setTimeout(() => {
 
-    $("toast").hidden = true;
+    element.hidden = true;
 
-  }, 3500);
+  }, 3000);
 }
 
-function persistSettings() {
-
-  if (!saveState()) {
-
-    showToast(
-      "Changes are available " +
-      "for this session only."
-    );
-  }
-}
-
-/* Menu */
+/* Screen navigation */
 
 function closeMenu() {
 
-  const menu = $("app-menu");
+  if ($("app-menu")?.open) {
 
-  if (menu.open) {
-    menu.close();
+    $("app-menu").close();
   }
 
-  $("menu-button").setAttribute(
+  $("menu-button")?.setAttribute(
+
     "aria-expanded",
     "false"
   );
 }
 
-/* Screen navigation */
+function showScreen(id, historyUpdate = true) {
 
-function getTab(screen) {
-
-  if (screen === "home") {
-    return "home";
-  }
-
-  if (screen === "wristband") {
-    return "wristband";
-  }
-
-  if (
-    [
-      "preferences",
-      "recommendation",
-      "navigation"
-    ].includes(screen)
-  ) {
-    return "preferences";
-  }
-
-  return activeTab;
-}
-
-function showScreen(
-  id,
-  updateHistory = true,
-  focusHeading = true
-) {
-
-  if (!SCREEN_IDS.includes(id)) {
+  if (!SCREENS.includes(id)) {
 
     id = "home";
   }
@@ -365,8 +190,7 @@ function showScreen(
     currentScreen !== "guidance"
   ) {
 
-    previousGuidanceScreen =
-      currentScreen;
+    guidanceBack = currentScreen;
   }
 
   if (
@@ -379,37 +203,53 @@ function showScreen(
 
   closeMenu();
 
-  document
-    .querySelectorAll(".screen")
+  document.querySelectorAll(".screen")
+
     .forEach(screen => {
 
-      const selected =
-        screen.id === id;
-
-      screen.hidden = !selected;
+      screen.hidden =
+        screen.id !== id;
 
       screen.classList.toggle(
+
         "active",
-        selected
+
+        screen.id === id
       );
     });
 
   currentScreen = id;
-  activeTab = getTab(id);
 
-  document
-    .querySelectorAll("[data-tab]")
+  const tab =
+
+    id === "home"
+
+      ? "home"
+
+      : id === "wristband"
+
+        ? "wristband"
+
+        : id === "guidance"
+
+          ? null
+
+          : "preferences";
+
+  document.querySelectorAll("[data-tab]")
+
     .forEach(button => {
 
-      const selected =
-        button.dataset.tab === activeTab;
+      const active =
+
+        button.dataset.tab === tab;
 
       button.classList.toggle(
         "active",
-        selected
+        active
       );
 
-      if (selected) {
+      if (active) {
 
         button.setAttribute(
           "aria-current",
@@ -426,26 +266,16 @@ function showScreen(
 
   if (id === "recommendation") {
 
-    renderRouteSummary();
+    renderRecommendation();
   }
 
   if (id === "navigation") {
 
-    renderNavigationGuidance();
-  }
-
-  if (id === "guidance") {
-
-    renderGuidanceInputs();
-  }
-
-  if (id === "home") {
-
-    updateParkInterface();
+    renderNavigation();
   }
 
   if (
-    updateHistory &&
+    historyUpdate &&
     location.hash !== "#" + id
   ) {
 
@@ -457,449 +287,129 @@ function showScreen(
   }
 
   window.scrollTo(0, 0);
-
-  if (focusHeading) {
-
-    const heading =
-      $(id).querySelector("h1");
-
-    if (heading) {
-
-      heading.setAttribute(
-        "tabindex",
-        "-1"
-      );
-
-      heading.focus({
-        preventScroll: true
-      });
-    }
-  }
-}
-
-function registerNavigation() {
-
-  document
-    .querySelectorAll("[data-go]")
-    .forEach(button => {
-
-      button.addEventListener(
-        "click",
-        () => showScreen(
-          button.dataset.go
-        )
-      );
-    });
-
-  document
-    .querySelectorAll("[data-tab]")
-    .forEach(button => {
-
-      button.addEventListener(
-        "click",
-        () => showScreen(
-          button.dataset.tab
-        )
-      );
-    });
-
-  function syncLocation() {
-
-    const id =
-      location.hash.slice(1);
-
-    if (id !== currentScreen) {
-
-      showScreen(id, false);
-    }
-  }
-
-  window.addEventListener(
-    "popstate",
-    syncLocation
-  );
-
-  window.addEventListener(
-    "hashchange",
-    syncLocation
-  );
-
-  $("menu-button").addEventListener(
-    "click",
-    () => {
-
-      const menu = $("app-menu");
-
-      if (
-        typeof menu.showModal === "function"
-      ) {
-
-        menu.showModal();
-
-        $("menu-button").setAttribute(
-          "aria-expanded",
-          "true"
-        );
-
-      } else {
-
-        showScreen("guidance");
-      }
-    }
-  );
-
-  $("menu-close").addEventListener(
-    "click",
-    closeMenu
-  );
-
-  $("app-menu").addEventListener(
-    "close",
-    () => {
-
-      $("menu-button").setAttribute(
-        "aria-expanded",
-        "false"
-      );
-    }
-  );
-
-  $("guidance-back").addEventListener(
-    "click",
-    () => showScreen(
-      previousGuidanceScreen
-    )
-  );
 }
 
 /* Park selection */
 
-function getPark() {
+function initializePark() {
 
-  return PARKS[state.parkId] ||
-    PARKS.eungubi;
-}
+  const park = $("park-select");
 
-function getPlaceName(id) {
+  park.replaceChildren(
 
-  return getPark().places.find(
-    p => p.id === id
-  )?.name || "Not selected";
-}
-
-function populatePlaces(element, selected) {
-
-  element.replaceChildren();
-
-  getPark().places.forEach(place => {
-
-    const option =
-      document.createElement("option");
-
-    option.value = place.id;
-    option.textContent = place.name;
-
-    option.selected =
-      place.id === selected;
-
-    element.appendChild(option);
-  });
-}
-
-function renderParkSelection() {
-
-  const select = $("park-select");
-
-  select.replaceChildren();
-
-  Object.entries(PARKS).forEach(
-    ([id, park]) => {
-
-      const option =
-        document.createElement("option");
-
-      option.value = id;
-      option.textContent = park.name;
-
-      select.appendChild(option);
-    }
+    new Option(
+      "Yurim Cultural Park",
+      "yurim"
+    )
   );
 
-  select.value = state.parkId;
+  park.value = "yurim";
 
-  populatePlaces(
-    $("start-select"),
-    state.startId
+  const start = $("start-select");
+
+  const destination =
+    $("destination-select");
+
+  start.replaceChildren(
+
+    new Option(
+      "Surveyed walking routes",
+      "surveyed"
+    )
   );
 
-  populatePlaces(
-    $("destination-select"),
-    state.destinationId
+  destination.replaceChildren(
+
+    new Option(
+      "Select a walking route",
+      "route"
+    )
   );
 
-  updateParkInterface();
-}
+  start.disabled = true;
 
-function updateParkInterface() {
-
-  const realPark =
-    state.parkId === "eungubi";
-
-  $("start-select").disabled = realPark;
-
-  $("destination-select").disabled =
-    realPark;
+  destination.disabled = true;
 
   const home = $("home");
 
-  const badge =
-    home.querySelector(
-      ".section-heading .small-label"
-    );
+  const label = home.querySelector(
 
-  if (badge) {
+    ".section-heading .small-label"
+  );
 
-    badge.textContent =
-      realPark ? "Pilot park" : "Demo park";
+  if (label) {
+
+    label.textContent = "Pilot park";
   }
 
-  const notice =
-    home.querySelector(".notice p");
+  const notice = home.querySelector(
+
+    ".notice p"
+  );
 
   if (notice) {
 
-    notice.textContent = realPark
+    notice.textContent =
 
-      ? "Public environmental estimates " +
-        "are available for Eungubi Park. " +
-        "Walking paths and destinations " +
-        "require further verification."
+      "Explore three field-surveyed " +
 
-      : "You are using a fictional " +
-        "demonstration park.";
+      "walking routes in Yurim Cultural Park. " +
+
+      "Route accessibility has not been certified.";
   }
-
-  const environment =
-    $("environment-section");
-
-  if (environment) {
-
-    /*
-      Environmental data always belongs
-      to Eungubi Park, never the demo park.
-    */
-
-    if (
-      !realPark &&
-      !environment.hidden
-    ) {
-
-      const stop =
-        $("env-gps-stop");
-
-      if (stop && !stop.hidden) {
-
-        stop.click();
-      }
-    }
-
-    environment.hidden =
-      !realPark;
-  }
-
-  const planButton =
-    $("plan-button");
-
-  planButton.textContent = realPark
-
-    ? "Route Preferences"
-
-    : "Route Preferences";
-}
-
-function validateJourney() {
-
-  if (!getPark().isDemo) {
-
-    return {
-
-      valid: false,
-
-      message:
-        "Real walking routes are not " +
-        "available until the park's " +
-        "path network is surveyed."
-    };
-  }
-
-  if (
-    state.startId === state.destinationId
-  ) {
-
-    return {
-
-      valid: false,
-
-      message:
-        "Choose a destination different " +
-        "from your starting point."
-    };
-  }
-
-  const places =
-    getPark().places;
-
-  if (
-    !places.some(
-      p => p.id === state.startId
-    ) ||
-    !places.some(
-      p => p.id === state.destinationId
-    )
-  ) {
-
-    return {
-
-      valid: false,
-
-      message:
-        "Choose a starting point " +
-        "and destination."
-    };
-  }
-
-  return {
-    valid: true
-  };
-}
-
-function clearHomeError() {
 
   $("home-error").hidden = true;
 
-  $("home-error").textContent = "";
+  $("plan-button").onclick = () => {
+
+    saveState();
+
+    showScreen("preferences");
+  };
 }
 
-function showHomeError(message) {
+/* Preferences */
 
-  $("home-error").hidden = false;
+function initializePreferences() {
 
-  $("home-error").textContent =
-    message;
-}
+  document.querySelectorAll("[data-pref]")
 
-function registerParkEvents() {
-
-  $("park-select").addEventListener(
-    "change",
-    event => {
-
-      const id = event.target.value;
-
-      if (
-        !Object.prototype.hasOwnProperty.call(
-          PARKS,
-          id
-        )
-      ) {
-
-        return;
-      }
-
-      state.parkId = id;
-
-      state.startId =
-        getPark().places[0].id;
-
-      state.destinationId =
-        getPark().places[1]?.id ||
-        getPark().places[0].id;
-
-      renderParkSelection();
-
-      clearHomeError();
-
-      persistSettings();
-    }
-  );
-
-  $("start-select").addEventListener(
-    "change",
-    event => {
-
-      state.startId =
-        event.target.value;
-
-      clearHomeError();
-
-      persistSettings();
-    }
-  );
-
-  $("destination-select").addEventListener(
-    "change",
-    event => {
-
-      state.destinationId =
-        event.target.value;
-
-      clearHomeError();
-
-      persistSettings();
-    }
-  );
-
-  $("plan-button").addEventListener(
-    "click",
-    () => {
-
-      if (getPark().isDemo) {
-
-        const result =
-          validateJourney();
-
-        if (!result.valid) {
-
-          showHomeError(
-            result.message
-          );
-
-          return;
-        }
-      }
-
-      persistSettings();
-
-      showScreen("preferences");
-    }
-  );
-}
-
-/* Route preferences */
-
-function renderPreferenceInputs() {
-
-  document
-    .querySelectorAll("[data-pref]")
     .forEach(input => {
 
-      input.checked =
-        Boolean(
-          state.preferences[
-            input.dataset.pref
-          ]
-        );
-    });
-
-  document
-    .querySelectorAll(
-      'input[name="priority"]'
-    )
-    .forEach(input => {
+      const key = input.dataset.pref;
 
       input.checked =
-        input.value === state.priority;
+
+        Boolean(state.preferences[key]);
+
+      input.onchange = () => {
+
+        state.preferences[key] =
+          input.checked;
+
+        saveState();
+      };
     });
+
+  document.querySelectorAll(
+
+    'input[name="priority"]'
+
+  ).forEach(input => {
+
+    input.checked =
+      input.value === state.priority;
+
+    input.onchange = () => {
+
+      if (input.checked) {
+
+        state.priority = input.value;
+
+        saveState();
+      }
+    };
+  });
 
   if (
     state.preferences.restStops ||
@@ -909,150 +419,91 @@ function renderPreferenceInputs() {
 
     $("more-options").open = true;
   }
-}
 
-function registerPreferenceEvents() {
+  $("find-button").onclick = () => {
 
-  document
-    .querySelectorAll("[data-pref]")
-    .forEach(input => {
+    saveState();
 
-      input.addEventListener(
-        "change",
-        () => {
-
-          state.preferences[
-            input.dataset.pref
-          ] = input.checked;
-
-          persistSettings();
-        }
-      );
-    });
-
-  document
-    .querySelectorAll(
-      'input[name="priority"]'
-    )
-    .forEach(input => {
-
-      input.addEventListener(
-        "change",
-        () => {
-
-          if (input.checked) {
-
-            state.priority =
-              input.value;
-
-            persistSettings();
-          }
-        }
-      );
-    });
-
-  $("find-button").addEventListener(
-    "click",
-    () => {
-
-      if (getPark().isDemo) {
-
-        const validation =
-          validateJourney();
-
-        if (!validation.valid) {
-
-          showScreen("home");
-
-          showHomeError(
-            validation.message
-          );
-
-          return;
-        }
-      }
-
-      persistSettings();
-
-      showScreen("recommendation");
-    }
-  );
+    showScreen("recommendation");
+  };
 }
 
 /* Route summary */
 
-function appendSummaryRow(
-  container,
-  label,
-  status
-) {
+function appendRow(container, label, value) {
 
   const row =
     document.createElement("div");
 
   row.className = "summary-row";
 
-  const title =
+  const name =
     document.createElement("span");
 
-  title.textContent = label;
+  name.textContent = label;
 
   const detail =
     document.createElement("small");
 
-  detail.textContent = status;
+  detail.textContent = value;
 
-  row.append(title, detail);
+  row.append(name, detail);
 
   container.appendChild(row);
 }
 
-function renderRouteSummary() {
+function renderRecommendation() {
 
   $("route-start").textContent =
-    getPlaceName(state.startId);
+    "Yurim Cultural Park";
 
   $("route-destination").textContent =
-    getPlaceName(state.destinationId);
+    "Surveyed walking routes";
 
-  const container =
+  const summary =
     $("preference-summary");
 
-  container.replaceChildren();
+  summary.replaceChildren();
 
-  const selected =
-    PREFERENCE_DEFINITIONS.filter(
-      pref =>
-        state.preferences[pref.key]
-    );
+  let count = 0;
 
-  appendSummaryRow(
-    container,
-    "Park",
-    getPark().name
-  );
+  for (const [key, name] of
 
-  if (!selected.length) {
+    Object.entries(PREFS)
+  ) {
 
-    appendSummaryRow(
-      container,
-      "No additional conditions",
-      "Optional"
+    if (state.preferences[key]) {
+
+      appendRow(
+
+        summary,
+
+        name,
+
+        "Not yet verified"
+      );
+
+      count++;
+    }
+  }
+
+  if (!count) {
+
+    appendRow(
+
+      summary,
+
+      "Additional conditions",
+
+      "None"
     );
   }
 
-  selected.forEach(pref => {
+  appendRow(
 
-    appendSummaryRow(
-      container,
-      pref.label,
-      pref.type + " · Unverified"
-    );
-  });
+    summary,
 
-  appendSummaryRow(
-    container,
-    "Route priority",
+    "Priority",
 
     state.priority === "shortest"
 
@@ -1061,237 +512,262 @@ function renderRouteSummary() {
       : "More Comfortable"
   );
 
+  const screen =
+    $("recommendation");
+
+  const mapPlaceholder =
+    screen.querySelector(".map-placeholder");
+
+  if (mapPlaceholder) {
+
+    mapPlaceholder.replaceChildren();
+
+    const heading =
+      document.createElement("strong");
+
+    heading.textContent =
+      "Explore the surveyed routes";
+
+    const note =
+      document.createElement("p");
+
+    note.textContent =
+
+      "Routes A, B and C are displayed " +
+
+      "on the interactive park map.";
+
+    const button =
+      document.createElement("button");
+
+    button.className =
+      "secondary-button";
+
+    button.textContent =
+      "View Park Map";
+
+    button.onclick = () => {
+
+      showScreen("home");
+
+      setTimeout(() => {
+
+        $("aw-live-map")?.scrollIntoView({
+
+          block: "center"
+
+        });
+
+      }, 100);
+    };
+
+    mapPlaceholder.append(
+
+      heading,
+      note,
+      button
+    );
+  }
+
   const notice =
-    $("recommendation")
-      .querySelector(".notice p");
+    screen.querySelector(".notice p");
 
   if (notice) {
 
     notice.textContent =
-      "No verified route has been " +
-      "calculated. Park-level DEM and " +
-      "vegetation estimates do not " +
-      "verify walking-path accessibility.";
+
+      "Route-specific survey attributes " +
+
+      "must be entered before personalized " +
+
+      "recommendations can be calculated.";
+  }
+}
+
+/* Navigation preview */
+
+function renderNavigation() {
+
+  const list =
+    $("navigation-guidance");
+
+  list.replaceChildren();
+
+  for (const key of [
+
+    "voice",
+    "vibration",
+    "led"
+
+  ]) {
+
+    appendRow(
+
+      list,
+
+      key === "led"
+
+        ? "LED"
+
+        : key[0].toUpperCase() +
+          key.slice(1),
+
+      state.guidance[key]
+
+        ? "Enabled · Preview only"
+
+        : "Off"
+    );
   }
 }
 
 /* Guidance settings */
 
-function renderGuidanceInputs() {
+function initializeGuidance() {
 
-  document
-    .querySelectorAll("[data-guidance]")
-    .forEach(input => {
+  document.querySelectorAll(
+    "[data-guidance]"
+  ).forEach(input => {
 
-      input.checked =
-        Boolean(
-          state.guidance[
-            input.dataset.guidance
-          ]
-        );
-    });
+    const key =
+      input.dataset.guidance;
+
+    input.checked =
+      state.guidance[key];
+
+    input.onchange = () => {
+
+      state.guidance[key] =
+        input.checked;
+
+      if (
+        key === "voice" &&
+        !input.checked
+      ) {
+
+        stopSpeech();
+      }
+
+      saveState();
+    };
+  });
+
+  $("guidance-back").onclick = () => {
+
+    showScreen(guidanceBack);
+  };
+
+  $("save-guidance").onclick = () => {
+
+    toast(
+
+      saveState()
+
+        ? "Settings saved."
+
+        : "Saved for this session."
+    );
+
+    showScreen(guidanceBack);
+  };
+
+  $("voice-test").onclick = testVoice;
 }
 
-function registerGuidanceEvents() {
-
-  document
-    .querySelectorAll("[data-guidance]")
-    .forEach(input => {
-
-      input.addEventListener(
-        "change",
-        () => {
-
-          const key =
-            input.dataset.guidance;
-
-          state.guidance[key] =
-            input.checked;
-
-          persistSettings();
-
-          if (
-            key === "voice" &&
-            !input.checked
-          ) {
-
-            stopSpeech();
-          }
-        }
-      );
-    });
-
-  $("save-guidance").addEventListener(
-    "click",
-    () => {
-
-      const saved =
-        saveState();
-
-      showToast(
-
-        saved
-
-          ? "Guidance settings saved."
-
-          : "Settings saved for " +
-            "this session only."
-      );
-
-      showScreen(
-        previousGuidanceScreen
-      );
-    }
-  );
-
-  $("voice-test").addEventListener(
-    "click",
-    testVoice
-  );
-
-  if (
-    !("speechSynthesis" in window) ||
-    !("SpeechSynthesisUtterance" in window)
-  ) {
-
-    $("voice-test").disabled = true;
-
-    $("voice-status").textContent =
-      "Voice testing is not supported.";
-  }
-}
-
-/* Speech synthesis */
+/* Voice test */
 
 function stopSpeech() {
 
   clearTimeout(speechTimer);
 
-  currentUtterance = null;
+  utterance = null;
 
   if ("speechSynthesis" in window) {
 
-    window.speechSynthesis.cancel();
+    speechSynthesis.cancel();
   }
-
-  $("voice-test")?.removeAttribute(
-    "aria-busy"
-  );
 }
 
 function testVoice() {
+
+  const status = $("voice-status");
 
   if (
     !("speechSynthesis" in window) ||
     !("SpeechSynthesisUtterance" in window)
   ) {
+
+    status.textContent =
+      "Voice test unavailable.";
 
     return;
   }
 
   stopSpeech();
 
-  const status =
-    $("voice-status");
+  const current =
+    new SpeechSynthesisUtterance(
 
-  const button =
-    $("voice-test");
+      "Welcome to AllWays. " +
+
+      "Explore Yurim Cultural Park " +
+
+      "at your own pace."
+    );
+
+  current.lang = "en-US";
+
+  current.rate = 0.9;
+
+  utterance = current;
+
+  status.textContent =
+    "Preparing voice test...";
+
+  current.onstart = () => {
+
+    if (utterance !== current) return;
+
+    status.textContent =
+      "Playing voice guidance.";
+  };
+
+  current.onend = () => {
+
+    if (utterance !== current) return;
+
+    clearTimeout(speechTimer);
+
+    utterance = null;
+
+    status.textContent =
+      "Voice test completed.";
+  };
+
+  current.onerror = () => {
+
+    if (utterance !== current) return;
+
+    clearTimeout(speechTimer);
+
+    utterance = null;
+
+    status.textContent =
+      "Voice playback unavailable.";
+  };
 
   try {
 
-    const utterance =
-      new SpeechSynthesisUtterance(
-
-        "Welcome to AllWays. " +
-        "This is a sample guidance message. " +
-        "Find a route that works for you."
-
-      );
-
-    utterance.lang = "en-US";
-    utterance.rate = 0.9;
-    utterance.pitch = 1;
-
-    const voice =
-      speechSynthesis.getVoices().find(
-        v => v.lang === "en-US"
-      );
-
-    if (voice) {
-
-      utterance.voice = voice;
-    }
-
-    currentUtterance =
-      utterance;
-
-    button.setAttribute(
-      "aria-busy",
-      "true"
-    );
-
-    status.textContent =
-      "Preparing voice test...";
-
-    utterance.onstart = () => {
-
-      if (
-        currentUtterance !== utterance
-      ) {
-        return;
-      }
-
-      status.textContent =
-        "Playing sample voice guidance.";
-    };
-
-    utterance.onend = () => {
-
-      if (
-        currentUtterance !== utterance
-      ) {
-        return;
-      }
-
-      clearTimeout(speechTimer);
-
-      currentUtterance = null;
-
-      status.textContent =
-        "Voice test completed.";
-
-      button.removeAttribute(
-        "aria-busy"
-      );
-    };
-
-    utterance.onerror = () => {
-
-      if (
-        currentUtterance !== utterance
-      ) {
-        return;
-      }
-
-      stopSpeech();
-
-      status.textContent =
-        "Voice playback is unavailable.";
-    };
-
-    speechSynthesis.speak(utterance);
+    speechSynthesis.speak(current);
 
     speechTimer = setTimeout(() => {
 
-      if (
-        currentUtterance === utterance
-      ) {
+      if (utterance === current) {
 
         stopSpeech();
 
         status.textContent =
-          "Voice playback could not " +
-          "be confirmed.";
+          "Voice playback could not be confirmed.";
       }
 
     }, 15000);
@@ -1301,213 +777,229 @@ function testVoice() {
     stopSpeech();
 
     status.textContent =
-      "Voice test could not be started.";
+      "Voice playback unavailable.";
   }
 }
 
-/* Navigation preview */
+/* Menu and navigation events */
 
-function appendStatus(
-  container,
-  label,
-  value
-) {
+function initializeNavigation() {
 
-  const row =
-    document.createElement("div");
+  document.querySelectorAll("[data-go]")
 
-  row.className = "status-row";
+    .forEach(button => {
 
-  const title =
-    document.createElement("span");
+      button.onclick = () =>
 
-  title.textContent = label;
+        showScreen(
+          button.dataset.go
+        );
+    });
 
-  const detail =
-    document.createElement("span");
+  document.querySelectorAll("[data-tab]")
 
-  detail.textContent = value;
+    .forEach(button => {
 
-  row.append(title, detail);
+      button.onclick = () =>
 
-  container.appendChild(row);
-}
+        showScreen(
+          button.dataset.tab
+        );
+    });
 
-function renderNavigationGuidance() {
+  $("menu-button").onclick = () => {
 
-  const container =
-    $("navigation-guidance");
+    const menu = $("app-menu");
 
-  container.replaceChildren();
+    if (
+      typeof menu.showModal ===
+      "function"
+    ) {
 
-  appendStatus(
-    container,
-    "Voice",
+      menu.showModal();
 
-    state.guidance.voice
+      $("menu-button").setAttribute(
 
-      ? "Enabled · Navigation inactive"
+        "aria-expanded",
+        "true"
+      );
 
-      : "Off"
+    } else {
+
+      showScreen("guidance");
+    }
+  };
+
+  $("menu-close").onclick =
+    closeMenu;
+
+  $("app-menu").onclose = () => {
+
+    $("menu-button").setAttribute(
+
+      "aria-expanded",
+
+      "false"
+    );
+  };
+
+  window.addEventListener(
+
+    "popstate",
+
+    () => showScreen(
+
+      location.hash.slice(1),
+
+      false
+    )
   );
 
-  appendStatus(
-    container,
-    "Vibration",
+  window.addEventListener(
 
-    state.guidance.vibration
+    "hashchange",
 
-      ? "Enabled · No device"
-
-      : "Off"
-  );
-
-  appendStatus(
-    container,
-    "LED",
-
-    state.guidance.led
-
-      ? "Enabled · No device"
-
-      : "Off"
-  );
-}
-
-/* Wristband */
-
-function registerDeviceEvents() {
-
-  $("check-device").addEventListener(
-    "click",
     () => {
 
-      $("device-status").textContent =
-        "No wristband is connected. " +
-        "Hardware connection is not " +
-        "available in this version.";
+      const target =
+        location.hash.slice(1);
 
-      showToast(
-        "No connected wristband."
-      );
+      if (
+        SCREENS.includes(target) &&
+        target !== currentScreen
+      ) {
+
+        showScreen(target, false);
+      }
     }
   );
 }
 
-/* Environment module loading */
+/* Wristband preview */
 
-function loadEnvironmentModule() {
+function initializeDevice() {
+
+  $("check-device").onclick = () => {
+
+    $("device-status").textContent =
+
+      "No wristband connected. " +
+
+      "Hardware integration is not yet available.";
+
+    toast("No connected wristband.");
+  };
+}
+
+/* Direct module loading */
+
+function loadEnvironment() {
 
   const script =
     document.createElement("script");
 
-  script.src = "./environment.js";
+  script.src =
+    "./environment.js?v=1.7";
 
   script.onload = () => {
 
-    updateParkInterface();
+    console.info(
+      "Yurim map module loaded."
+    );
   };
 
   script.onerror = () => {
 
-    showToast(
-      "Environmental module unavailable."
+    toast(
+      "Park map module could not load."
     );
   };
 
   document.head.appendChild(script);
 }
 
-/* PWA */
+/* Service worker */
 
-async function registerServiceWorker() {
+async function registerWorker() {
 
   if (
     !("serviceWorker" in navigator) ||
     !window.isSecureContext
-  ) {
-    return;
-  }
+  ) return;
 
   try {
 
     await navigator.serviceWorker.register(
-      "./sw.js"
+
+      "./sw.js",
+
+      { updateViaCache: "none" }
     );
 
   } catch (error) {
 
-    console.warn(
-      "Offline support unavailable.",
-      error
-    );
+    console.warn(error);
   }
 }
 
-/* Initialization */
+/* Initialize app */
 
 function initializeApp() {
 
-  renderParkSelection();
-  renderPreferenceInputs();
-  renderGuidanceInputs();
+  loadState();
 
-  registerNavigation();
-  registerParkEvents();
-  registerPreferenceEvents();
-  registerGuidanceEvents();
-  registerDeviceEvents();
+  initializePark();
 
-  renderRouteSummary();
-  renderNavigationGuidance();
+  initializeNavigation();
+
+  initializePreferences();
+
+  initializeGuidance();
+
+  initializeDevice();
+
+  renderRecommendation();
+
+  renderNavigation();
+
+  const version = document.querySelector(
+
+    ".menu-about small"
+  );
+
+  if (version) {
+
+    version.textContent =
+      "AllWays · v1.7";
+  }
 
   const requested =
     location.hash.slice(1);
 
-  const firstScreen =
-    SCREEN_IDS.includes(requested)
+  const first =
+
+    SCREENS.includes(requested)
 
       ? requested
 
       : "home";
 
   history.replaceState(
-    { screen: firstScreen },
+
+    { screen: first },
+
     "",
-    "#" + firstScreen
+
+    "#" + first
   );
 
-  showScreen(
-    firstScreen,
-    false,
-    false
-  );
+  showScreen(first, false);
 
-  const version =
-    document.querySelector(
-      ".menu-about small"
-    );
+  saveState();
 
-  if (version) {
+  loadEnvironment();
 
-    version.textContent =
-      "AllWays · v1.3";
-  }
-
-  if (!saveState()) {
-
-    showToast(
-      "Browser storage is unavailable."
-    );
-  }
-
-  loadEnvironmentModule();
-
-  registerServiceWorker();
-
-  console.info(
-    "AllWays v1.3 initialized."
-  );
+  registerWorker();
 }
 
 window.addEventListener(
