@@ -1,17 +1,23 @@
 
 "use strict";
 
+/*
+ * AllWays v1.8 Service Worker
+ */
+
 const CACHE_NAME =
-  "allways-v1.7";
+  "allways-v1.8";
 
 const CACHE_PREFIX =
   "allways-";
 
-const APP_FILES = [
+const FILES = [
 
   "./",
 
   "./index.html",
+
+  "./style.css",
 
   "./app.js",
 
@@ -19,16 +25,14 @@ const APP_FILES = [
 
   "./environment.js?v=1.7",
 
-  "./map.js",
-
-  "./routes.json",
-
-  "./style.css",
+  "./environment.js?v=1.8",
 
   "./manifest.json",
 
   "./icon.svg"
 ];
+
+/* Install */
 
 self.addEventListener(
 
@@ -41,11 +45,12 @@ self.addEventListener(
       (async () => {
 
         const cache =
+
           await caches.open(CACHE_NAME);
 
         await Promise.allSettled(
 
-          APP_FILES.map(async file => {
+          FILES.map(async file => {
 
             const url = new URL(
 
@@ -54,12 +59,12 @@ self.addEventListener(
               self.registration.scope
             );
 
-            const response = await fetch(
+            const response =
 
-              url,
+              await fetch(url, {
 
-              { cache: "reload" }
-            );
+                cache: "reload"
+              });
 
             if (response.ok) {
 
@@ -79,6 +84,8 @@ self.addEventListener(
     );
   }
 );
+
+/* Clear outdated caches */
 
 self.addEventListener(
 
@@ -101,10 +108,7 @@ self.addEventListener(
 
             key !== CACHE_NAME
 
-          ).map(key =>
-
-            caches.delete(key)
-          )
+          ).map(key => caches.delete(key))
         );
 
         await self.clients.claim();
@@ -114,16 +118,20 @@ self.addEventListener(
   }
 );
 
+/* Network-first */
+
 self.addEventListener(
 
   "fetch",
 
   event => {
 
-    const request =
-      event.request;
+    const request = event.request;
 
-    if (request.method !== "GET") return;
+    if (request.method !== "GET") {
+
+      return;
+    }
 
     const url = new URL(request.url);
 
@@ -137,19 +145,19 @@ self.addEventListener(
       url.origin !== scope.origin ||
 
       !url.pathname.startsWith(
+
         scope.pathname
       )
 
     ) return;
 
     const navigation =
+
       request.mode === "navigate";
 
-    const allowed = APP_FILES.map(
+    const allowed = FILES.map(file =>
 
-      file =>
-
-        new URL(file, scope).pathname
+      new URL(file, scope).pathname
     );
 
     if (
@@ -165,16 +173,17 @@ self.addEventListener(
       (async () => {
 
         const cache =
+
           await caches.open(CACHE_NAME);
 
         try {
 
-          const response = await fetch(
+          const response =
 
-            request,
+            await fetch(request, {
 
-            { cache: "no-cache" }
-          );
+              cache: "no-cache"
+            });
 
           if (response.ok) {
 
@@ -198,22 +207,29 @@ self.addEventListener(
         } catch (error) {
 
           const cached =
+
             await cache.match(request);
 
           if (cached) return cached;
 
           if (navigation) {
 
-            const index =
+            const fallback =
+
               await cache.match(
 
                 new URL(
+
                   "./index.html",
+
                   scope
                 )
               );
 
-            if (index) return index;
+            if (fallback) {
+
+              return fallback;
+            }
           }
 
           return new Response(
@@ -227,6 +243,7 @@ self.addEventListener(
               headers: {
 
                 "Content-Type":
+
                   "text/plain; charset=utf-8"
               }
             }
