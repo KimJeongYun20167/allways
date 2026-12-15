@@ -1,300 +1,474 @@
 
 "use strict";
 
-/* AllWays v2.2: local OSM paths + local terrain */
+/*
+ * AllWays v3.1
+ *
+ * Local OSM walking network
+ * Local interpolated terrain model
+ * Multiple walking course comparison
+ * Start and end markers
+ * Compatible with v3.0 UI
+ */
 
 (() => {
 
   const $ = id => document.getElementById(id);
 
-  const center = [36.3606715,127.3579523];
-  const green = '#285C43';
+  const center = [36.3606715, 127.3579523];
 
-  let paths=[], routes=[], homeMap, resultMap, layer, gps;
-  let task, terrainError='', pathError='', revision=0;
+  const green = "#285C43";
 
-  const distance=(a,b)=>{
+  let paths = [];
+  let routes = [];
 
-    const r=Math.PI/180;
+  let homeMap;
+  let resultMap;
+  let layer;
+  let gps;
 
-    const h=
-      Math.sin((b[0]-a[0])*r/2)**2+
-      Math.cos(a[0]*r)*
-      Math.cos(b[0]*r)*
-      Math.sin((b[1]-a[1])*r/2)**2;
-
-    return 12742000*Math.asin(
-      Math.sqrt(Math.min(1,h))
-    );
-  };
-
-  // =====================================
-  // Load resources
-  // =====================================
-
-  function resource(url,css=false){
-
-    return new Promise((resolve,reject)=>{
-
-      const e=document.createElement(
-        css?'link':'script'
-      );
-
-      if(css){
-        e.rel='stylesheet';
-        e.href=url;
-      }else{
-        e.src=url;
-      }
-
-      const timer=setTimeout(()=>{
-        e.remove();
-        reject(Error('Resource timeout: '+url));
-      },15000);
-
-      e.onload=()=>{
-        clearTimeout(timer);
-        resolve();
-      };
-
-      e.onerror=()=>{
-        clearTimeout(timer);
-        e.remove();
-        reject(Error('Resource unavailable: '+url));
-      };
-
-      document.head.append(e);
-
-    });
-  }
-
+  let task;
   let leaflet;
 
-  function mapLibrary(){
+  let terrainError = "";
+  let pathError = "";
 
-    return leaflet ||= (async()=>{
+  let revision = 0;
 
-      for(const cdn of [
-        'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/',
-        'https://unpkg.com/leaflet@1.9.4/dist/'
-      ]){
+  // =====================================
+  // Geographic distance
+  // =====================================
 
-        try{
+  function distance(a, b) {
 
-          await resource(cdn+'leaflet.css',true);
+    const r = Math.PI / 180;
 
-          if(!window.L){
-            await resource(cdn+'leaflet.js');
-          }
+    const h =
+      Math.sin((b[0] - a[0]) * r / 2) ** 2 +
+      Math.cos(a[0] * r) *
+      Math.cos(b[0] * r) *
+      Math.sin((b[1] - a[1]) * r / 2) ** 2;
 
-          if(window.L)return;
+    return 12742000 *
+      Math.asin(Math.sqrt(Math.min(1, h)));
+  }
 
-        }catch(e){
-          console.warn(e);
-        }
+  // =====================================
+  // Load external resources
+  // =====================================
+
+  function resource(url, css = false) {
+
+    return new Promise((resolve, reject) => {
+
+      const element = document.createElement(
+        css ? "link" : "script"
+      );
+
+      if (css) {
+
+        element.rel = "stylesheet";
+        element.href = url;
+
+      } else {
+
+        element.src = url;
+
       }
 
-      throw Error('Map library unavailable');
+      const timer = setTimeout(() => {
 
-    })().catch(e=>{
-      leaflet=null;
-      throw e;
+        element.remove();
+
+        reject(
+          new Error("Resource timeout: " + url)
+        );
+
+      }, 15000);
+
+      element.onload = () => {
+
+        clearTimeout(timer);
+        resolve();
+
+      };
+
+      element.onerror = () => {
+
+        clearTimeout(timer);
+        element.remove();
+
+        reject(
+          new Error("Resource unavailable: " + url)
+        );
+
+      };
+
+      document.head.appendChild(element);
+
     });
   }
 
-  function makeMap(id){
+  // =====================================
+  // Leaflet
+  // =====================================
 
-    const m=L.map(id,{
-      scrollWheelZoom:false
-    }).setView(center,17);
+  function mapLibrary() {
 
-    L.tileLayer(
-      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
-        maxZoom:19,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
-      }
-    ).addTo(m);
+    if (!leaflet) {
 
-    return m;
+      leaflet = (async () => {
+
+        for (const cdn of [
+
+          "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/",
+
+          "https://unpkg.com/leaflet@1.9.4/dist/"
+
+        ]) {
+
+          try {
+
+            await resource(
+              cdn + "leaflet.css",
+              true
+            );
+
+            if (!window.L) {
+
+              await resource(
+                cdn + "leaflet.js"
+              );
+
+            }
+
+            if (window.L) return;
+
+          } catch (error) {
+
+            console.warn(error);
+
+          }
+        }
+
+        throw new Error(
+          "Map library unavailable"
+        );
+
+      })().catch(error => {
+
+        leaflet = null;
+
+        throw error;
+
+      });
+    }
+
+    return leaflet;
   }
 
   // =====================================
-  // Walking network and Dijkstra
+  // Create real map
   // =====================================
 
-  function generateRoutes(paths){
+  function makeMap(id) {
 
-    const graph=new Map();
+    const map = L.map(id, {
 
-    const add=(id,p)=>{
-      if(!graph.has(id)){
-        graph.set(id,{p,edges:[]});
+      scrollWheelZoom: false,
+
+      touchZoom: true,
+
+      maxZoom: 19
+
+    }).setView(center, 17);
+
+    L.tileLayer(
+
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+
+      {
+
+        maxZoom: 19,
+
+        attribution:
+
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+
       }
-    };
 
-    for(const w of paths){
+    ).addTo(map);
 
-      for(let i=1;i<w.nodes.length;i++){
+    return map;
+  }
 
-        const a=w.nodes[i-1];
-        const b=w.nodes[i];
-        const p=w.points[i-1];
-        const q=w.points[i];
+  // =====================================
+  // Walking network construction
+  // =====================================
 
-        if(a===b)continue;
+  function generateRoutes(paths) {
 
-        add(a,p);
-        add(b,q);
+    const graph = new Map();
 
-        const d=distance(p,q);
+    function add(id, point) {
 
-        if(!d)continue;
+      if (!graph.has(id)) {
 
-        const tags=w.tags;
+        graph.set(id, {
 
-        if(tags['oneway:foot']!=='-1'){
+          p: point,
+
+          edges: []
+
+        });
+      }
+    }
+
+    for (const way of paths) {
+
+      if (
+        !Array.isArray(way.nodes) ||
+        !Array.isArray(way.points)
+      ) continue;
+
+      for (let i = 1; i < way.nodes.length; i++) {
+
+        const a = way.nodes[i - 1];
+
+        const b = way.nodes[i];
+
+        const p = way.points[i - 1];
+
+        const q = way.points[i];
+
+        if (!p || !q || a === b) continue;
+
+        add(a, p);
+
+        add(b, q);
+
+        const d = distance(p, q);
+
+        if (!Number.isFinite(d) || d <= 0) {
+          continue;
+        }
+
+        const tags = way.tags || {};
+
+        if (tags["oneway:foot"] !== "-1") {
 
           graph.get(a).edges.push({
-            to:b,d,tags
+
+            to: b,
+
+            d,
+
+            tags
+
           });
         }
 
-        if(
-          !['yes','1','true']
-          .includes(tags['oneway:foot'])
-        ){
+        if (
+
+          !["yes", "1", "true"]
+            .includes(tags["oneway:foot"])
+
+        ) {
 
           graph.get(b).edges.push({
-            to:a,d,tags
+
+            to: a,
+
+            d,
+
+            tags
+
           });
         }
       }
     }
 
-    if(!graph.size)return [];
+    if (!graph.size) return [];
 
-    const starts=[...graph.keys()].sort(
-      (a,b)=>
-        distance(graph.get(a).p,center)-
-        distance(graph.get(b).p,center)
+    const starts = [...graph.keys()].sort(
+
+      (a, b) =>
+
+        distance(graph.get(a).p, center) -
+
+        distance(graph.get(b).p, center)
+
     );
 
-    let best=[];
+    let best = [];
 
-    for(const start of starts.slice(0,30)){
+    // =====================================
+    // Dijkstra shortest path search
+    // =====================================
 
-      const dist=new Map([[start,0]]);
-      const prev=new Map();
-      const done=new Set();
+    for (const start of starts.slice(0, 30)) {
 
-      while(true){
+      const dist = new Map([[start, 0]]);
 
-        let u=null;
-        let min=Infinity;
+      const prev = new Map();
 
-        for(const [k,d] of dist){
+      const done = new Set();
 
-          if(!done.has(k)&&d<min){
-            u=k;
-            min=d;
+      while (true) {
+
+        let u = null;
+
+        let min = Infinity;
+
+        for (const [key, d] of dist) {
+
+          if (!done.has(key) && d < min) {
+
+            u = key;
+
+            min = d;
+
           }
         }
 
-        if(u===null||min>850)break;
+        if (u === null || min > 850) break;
 
         done.add(u);
 
-        for(const e of graph.get(u).edges){
+        for (const edge of graph.get(u).edges) {
 
-          const d=min+e.d;
+          const d = min + edge.d;
 
-          if(d<(dist.get(e.to)??Infinity)){
+          if (
 
-            dist.set(e.to,d);
+            d < (dist.get(edge.to) ?? Infinity)
 
-            prev.set(e.to,{
-              from:u,
-              tags:e.tags
+          ) {
+
+            dist.set(edge.to, d);
+
+            prev.set(edge.to, {
+
+              from: u,
+
+              tags: edge.tags
+
             });
           }
         }
       }
 
-      const used=new Set();
-      const out=[];
+      // =====================================
+      // Generate candidate walking courses
+      // =====================================
 
-      for(const target of [150,280,430]){
+      const used = new Set();
 
-        const goals=[...done]
-          .filter(k=>
-            dist.get(k)>=50 &&
-            !used.has(k)
+      const out = [];
+
+      for (const target of [150, 280, 430]) {
+
+        const goals = [...done]
+
+          .filter(key =>
+
+            dist.get(key) >= 50 &&
+
+            !used.has(key)
+
           )
-          .sort((a,b)=>
-            Math.abs(dist.get(a)-target)-
-            Math.abs(dist.get(b)-target)
+
+          .sort((a, b) =>
+
+            Math.abs(dist.get(a) - target) -
+
+            Math.abs(dist.get(b) - target)
+
           );
 
-        for(const goal of goals.slice(0,8)){
+        for (const goal of goals.slice(0, 8)) {
 
           used.add(goal);
 
-          let k=goal;
-          let points=[];
-          let stairs=false;
-          let known=true;
+          let key = goal;
 
-          while(k!==start){
+          const points = [];
 
-            points.push(graph.get(k).p);
+          let stairs = false;
 
-            const e=prev.get(k);
+          let known = true;
 
-            if(!e)break;
+          while (key !== start) {
+
+            points.push(
+              graph.get(key).p
+            );
+
+            const edge = prev.get(key);
+
+            if (!edge) break;
 
             stairs ||=
-              e.tags.highway==='steps';
+
+              edge.tags.highway === "steps";
 
             known &&=
-              e.tags.steps==='no' &&
-              e.tags.highway!=='steps';
 
-            k=e.from;
+              edge.tags.steps === "no" &&
+
+              edge.tags.highway !== "steps";
+
+            key = edge.from;
           }
 
-          if(k!==start)continue;
+          if (key !== start) continue;
 
-          points.push(graph.get(start).p);
+          points.push(
+            graph.get(start).p
+          );
+
           points.reverse();
 
           out.push({
 
             points,
 
-            distance:dist.get(goal),
+            distance: dist.get(goal),
 
-            steps:stairs
-              ?true
-              :known?false:null,
+            steps: stairs
 
-            description:'Mapped walking course'
+              ? true
+
+              : known
+
+                ? false
+
+                : null,
+
+            description:
+              "Mapped walking course"
+
           });
         }
       }
 
-      if(out.length>best.length){
-        best=out;
+      if (out.length > best.length) {
+
+        best = out;
+
       }
 
-      if(out.length>=24)break;
+      if (out.length >= 24) break;
     }
 
-    return best.map((r,i)=>({
-      ...r,
-      id:String(i+1),
-      name:'Course '+(i+1)
+    return best.map((route, i) => ({
+
+      ...route,
+
+      id: String(i + 1),
+
+      name: "Course " + (i + 1)
+
     }));
   }
 
@@ -302,194 +476,321 @@
   // Local data loading
   // =====================================
 
-  function status(s){
+  function status(message) {
 
-    $('aw22-status').textContent=s;
+    const element = $("aw22-status");
+
+    if (element) {
+
+      element.textContent = message;
+
+    }
   }
 
-  async function data(){
+  async function data() {
 
-    if(task)return task;
+    if (task) return task;
 
-    task=(async()=>{
+    task = (async () => {
 
-      pathError='';
-      terrainError='';
-      routes=[];
+      pathError = "";
 
-      status('Loading local walking paths...');
+      terrainError = "";
 
-      try{
+      routes = [];
 
-        const res=await fetch(
-          './paths.json?v=2.2'
+      status("Loading local walking paths...");
+
+      try {
+
+        const response = await fetch(
+
+          "./paths.json?v=2.2"
+
         );
 
-        if(!res.ok){
+        if (!response.ok) {
 
-          throw Error(
-            'paths.json HTTP '+res.status
+          throw new Error(
+
+            "paths.json HTTP " + response.status
+
           );
+
         }
 
-        const json=await res.json();
+        const json = await response.json();
 
-        paths=json.elements.map(w=>({
-          ...w,
-          points:w.geometry.map(
-            p=>[p.lat,p.lon]
+        if (!Array.isArray(json.elements)) {
+
+          throw new Error(
+            "Invalid walking path data"
+          );
+
+        }
+
+        paths = json.elements
+
+          .filter(way =>
+
+            Array.isArray(way.geometry) &&
+
+            Array.isArray(way.nodes) &&
+
+            way.geometry.length ===
+              way.nodes.length &&
+
+            way.geometry.length >= 2
+
           )
-        }));
 
-        routes=generateRoutes(paths);
+          .map(way => ({
 
-        if(!routes.length){
+            ...way,
 
-          throw Error(
-            'No connected walking courses'
+            tags: way.tags || {},
+
+            points: way.geometry.map(
+
+              p => [p.lat, p.lon]
+
+            )
+
+          }))
+
+          .filter(way =>
+
+            way.points.every(point =>
+
+              point.every(Number.isFinite)
+
+            )
+
           );
+
+        routes = generateRoutes(paths);
+
+        if (!routes.length) {
+
+          throw new Error(
+
+            "No connected walking courses"
+
+          );
+
         }
 
-      }catch(e){
+      } catch (error) {
 
-        pathError=e.message;
+        pathError = error.message;
+
         status(pathError);
+
+        console.warn(error);
 
         return;
       }
 
-      status('Analyzing local terrain...');
+      status("Analyzing local terrain...");
 
-      try{
+      try {
 
-        if(!window.AllWaysSlope){
+        if (!window.AllWaysSlope) {
 
           await resource(
-            './slope.js?v=2.2'
+            "./slope.js?v=2.2"
           );
+
         }
 
-        routes=await window.AllWaysSlope
+        routes = await window.AllWaysSlope
+
           .analyzeRoutes(routes);
 
-      }catch(e){
+      } catch (error) {
 
-        terrainError=e.message;
+        terrainError = error.message;
+
+        console.warn(error);
+
       }
 
-      const known=routes.filter(
-        r=>r.slope?.coverage>=.999
+      const known = routes.filter(
+
+        route =>
+
+          route.slope?.coverage >= 0.999
+
       ).length;
 
       status(
-        `${paths.length} mapped path sections · `+
-        `${routes.length} candidate courses · `+
-        `${known} with complete terrain coverage`+
-        (terrainError?' · '+terrainError:'')
+
+        `${paths.length} mapped path sections · ` +
+
+        `${routes.length} candidate courses · ` +
+
+        `${known} with complete terrain coverage` +
+
+        (terrainError ? " · " + terrainError : "")
+
       );
 
       drawHome();
 
-    })().finally(()=>{
-      task=null;
+    })().finally(() => {
+
+      task = null;
+
     });
 
     return task;
   }
 
   // =====================================
-  // Home map
+  // Home walking network
   // =====================================
 
-  function drawHome(){
+  function drawHome() {
 
-    if(!homeMap)return;
+    if (!homeMap) return;
 
-    if(layer)layer.remove();
+    layer?.remove();
 
-    layer=L.layerGroup().addTo(homeMap);
+    layer = L.layerGroup().addTo(homeMap);
 
-    for(const w of paths){
+    for (const way of paths) {
 
-      L.polyline(w.points,{
-        color:'#718471',
-        weight:4,
-        opacity:.85
+      L.polyline(way.points, {
+
+        color: "#718471",
+
+        weight: 3.5,
+
+        opacity: 0.85
+
       }).addTo(layer);
     }
   }
 
-  function prefs(){
+  // =====================================
+  // Read user preferences
+  // =====================================
 
-    const p={};
+  function prefs() {
 
-    document.querySelectorAll('[data-pref]')
-      .forEach(e=>{
-        p[e.dataset.pref]=e.checked;
-      });
+    const p = {};
 
-    p.priority=document.querySelector(
-      'input[name="priority"]:checked'
-    )?.value||'shortest';
+    document.querySelectorAll(
+
+      "[data-pref]"
+
+    ).forEach(element => {
+
+      p[element.dataset.pref] =
+
+        element.checked &&
+
+        !element.disabled;
+
+    });
+
+    p.priority =
+
+      document.querySelector(
+
+        'input[name="priority"]:checked'
+
+      )?.value || "shortest";
 
     return p;
   }
 
   // =====================================
-  // User interface
+  // Home interface
   // =====================================
 
-  function initUI(){
+  function initUI() {
 
-    const home=$('home');
+    const home = $("home");
 
-    const field=home.querySelector(
-      '.field-group'
+    const field = home.querySelector(
+
+      ".field-group"
+
     );
 
-    for(const id of [
-      'start-select',
-      'destination-select'
-    ]){
+    for (const id of [
 
-      $(id)?.closest('.select-wrap')
-        ?.setAttribute('hidden','');
+      "start-select",
+
+      "destination-select"
+
+    ]) {
+
+      $(id)?.closest(".select-wrap")
+
+        ?.setAttribute("hidden", "");
 
       home.querySelector(
+
         `label[for="${id}"]`
-      )?.setAttribute('hidden','');
+
+      )?.setAttribute("hidden", "");
+
     }
 
-    const panel=document.createElement(
-      'section'
+    const panel = document.createElement(
+
+      "section"
+
     );
 
-    panel.innerHTML=`
+    panel.id = "aw31-home-panel";
+
+    panel.innerHTML = `
 
       <h2>Yurim Park</h2>
 
       <p>Daejeon, South Korea</p>
 
       <div id="aw22-map"
+
         style="
+
           height:360px;
+
           border-radius:8px;
-          z-index:1">
+
+          z-index:1;
+
+        ">
+
       </div>
 
       <div style="
-        display:flex;
-        gap:8px;
-        margin:12px 0">
 
-        <button class="secondary-button"
+        display:flex;
+
+        gap:8px;
+
+        margin:12px 0;
+
+      ">
+
+        <button
+
+          class="secondary-button"
+
           id="aw22-gps">
 
           My Location
 
         </button>
 
-        <button class="secondary-button"
+        <button
+
+          class="secondary-button"
+
           id="aw22-retry">
 
           Reload Data
@@ -507,283 +808,1153 @@
       <small>
 
         Path data: OpenStreetMap contributors
+
         (ODbL).
+
         Terrain: NGII interpolated model.
 
       </small>
+
     `;
 
     field.after(panel);
 
-    $('aw22-retry').onclick=data;
+    $("aw22-retry").onclick = data;
 
-    $('aw22-gps').onclick=()=>
+    $("aw22-gps").onclick = locate;
 
-      navigator.geolocation?.getCurrentPosition(
+    const helper = $("preferences")
 
-        p=>{
+      .querySelector(".helper-text");
 
-          if(!homeMap)return;
+    if (helper) {
 
-          const xy=[
-            p.coords.latitude,
-            p.coords.longitude
-          ];
+      helper.textContent =
 
-          gps?.remove();
+        "Local path and terrain data are used for route estimates.";
 
-          gps=L.circleMarker(xy,{
-            radius:8,
-            color:'#387ECF'
-          }).addTo(homeMap);
+    }
 
-          homeMap.setView(xy,18);
-        },
+    const notice = home.querySelector(
 
-        e=>status(e.message)
-      );
+      ".notice p"
 
-    $('preferences')
-      .querySelector('.helper-text')
-      .textContent=
-        'Local path and terrain data are used for route estimates.';
+    );
 
-    home.querySelector('.notice p')
-      .textContent=
-        'Automatically generated walking courses, not field-verified tracks.';
+    if (notice) {
 
-    $('find-button').onclick=()=>{
+      notice.textContent =
+
+        "Automatically generated walking courses, not field-verified tracks.";
+
+    }
+
+    $("find-button").onclick = () => {
 
       saveState();
 
       findRoute();
+
     };
 
-    document.querySelector('.menu-about small')
-      .textContent='AllWays · v2.2';
+    const version = document.querySelector(
+
+      ".menu-about small"
+
+    );
+
+    if (version) {
+
+      version.textContent = "AllWays · v3.1";
+
+    }
   }
 
   // =====================================
-  // Recommendation
+  // GPS location
   // =====================================
 
-  async function findRoute(){
+  function locate() {
 
-    const run=++revision;
+    if (!navigator.geolocation) {
 
-    showScreen('recommendation');
+      status("Location unavailable.");
 
-    const screen=$('recommendation');
+      return;
+    }
 
-    const box=screen.querySelector(
-      '.map-placeholder'
+    navigator.geolocation.getCurrentPosition(
+
+      position => {
+
+        if (!homeMap) return;
+
+        const point = [
+
+          position.coords.latitude,
+
+          position.coords.longitude
+
+        ];
+
+        gps?.remove();
+
+        gps = L.circleMarker(point, {
+
+          radius: 8,
+
+          color: "#FFFFFF",
+
+          fillColor: "#387ECF",
+
+          fillOpacity: 1,
+
+          weight: 3
+
+        }).addTo(homeMap);
+
+        homeMap.setView(point, 18);
+
+        status(
+
+          "Location accuracy: approximately " +
+
+          Math.round(position.coords.accuracy) +
+
+          " m"
+
+        );
+
+      },
+
+      error => {
+
+        status(
+
+          "Location unavailable: " +
+
+          error.message
+
+        );
+
+      },
+
+      {
+
+        enableHighAccuracy: true,
+
+        timeout: 15000
+
+      }
+
+    );
+  }
+
+  // =====================================
+  // Course comparison design
+  // =====================================
+
+  function installComparisonStyles() {
+
+    if ($("aw31-styles")) return;
+
+    const style = document.createElement(
+
+      "style"
+
+    );
+
+    style.id = "aw31-styles";
+
+    style.textContent = `
+
+      .aw31-comparison-title {
+
+        font-size: 21px;
+
+        font-weight: 650;
+
+        margin: 0 0 12px;
+
+        letter-spacing: -0.025em;
+
+        color: #173F2D;
+
+      }
+
+      .aw31-choices {
+
+        display: grid;
+
+        gap: 9px;
+
+        margin: 16px 0 24px;
+
+      }
+
+      .aw31-choice {
+
+        width: 100%;
+
+        display: flex;
+
+        align-items: center;
+
+        justify-content: space-between;
+
+        gap: 12px;
+
+        padding: 17px 16px;
+
+        border: 1px solid #D9DFD4;
+
+        background: transparent;
+
+        border-radius: 8px;
+
+        color: #173F2D;
+
+        font-family: inherit;
+
+        text-align: left;
+
+        cursor: pointer;
+
+      }
+
+      .aw31-choice[aria-pressed="true"] {
+
+        border-color: #285C43;
+
+        background: #E5EDE1;
+
+      }
+
+      .aw31-choice-name {
+
+        display: block;
+
+        font-size: 16px;
+
+        font-weight: 650;
+
+        line-height: 1.35;
+
+      }
+
+      .aw31-choice-meta {
+
+        display: block;
+
+        margin-top: 5px;
+
+        font-size: 12px;
+
+        color: #6D796F;
+
+        font-weight: 400;
+
+      }
+
+      .aw31-choice-grade {
+
+        flex-shrink: 0;
+
+        text-align: right;
+
+      }
+
+      .aw31-choice-grade strong {
+
+        display: block;
+
+        font-size: 21px;
+
+        line-height: 1.2;
+
+        font-weight: 700;
+
+        color: #285C43;
+
+      }
+
+      .aw31-choice-grade small {
+
+        font-size: 11px;
+
+        color: #6D796F;
+
+        font-weight: 400;
+
+      }
+
+      .aw31-point-label {
+
+        background: #FFFFFF !important;
+
+        color: #173F2D !important;
+
+        border: 1px solid #D9DFD4 !important;
+
+        border-radius: 5px !important;
+
+        padding: 5px 9px !important;
+
+        font-size: 12px !important;
+
+        font-weight: 650 !important;
+
+        box-shadow: none !important;
+
+      }
+
+      .aw31-point-label::before {
+
+        display: none;
+
+      }
+
+      .aw31-comparison-note {
+
+        font-size: 12px !important;
+
+        line-height: 1.5;
+
+        color: #6D796F;
+
+        margin: 8px 0 16px;
+
+      }
+
+    `;
+
+    document.head.appendChild(style);
+  }
+
+  // =====================================
+  // Compare actual candidate courses
+  // =====================================
+
+  function compareCourses(eligible, preferences) {
+
+    const shortest = [...eligible].sort(
+
+      (a, b) => a.distance - b.distance
+
+    )[0];
+
+    const recommended =
+
+      window.AllWaysSlope?.recommend(
+
+        [...eligible],
+
+        preferences
+
+      ) || shortest;
+
+    const gentlest = [...eligible]
+
+      .filter(route =>
+
+        route.slope?.coverage >= 0.999 &&
+
+        Number.isFinite(
+
+          route.slope.averageGrade
+
+        ) &&
+
+        Number.isFinite(
+
+          route.slope.maximumGrade
+
+        )
+
+      )
+
+      .sort((a, b) =>
+
+        a.slope.maximumGrade -
+
+        b.slope.maximumGrade
+
+        ||
+
+        a.slope.averageGrade -
+
+        b.slope.averageGrade
+
+        ||
+
+        a.distance - b.distance
+
+      )[0];
+
+    const longer = [...eligible].sort(
+
+      (a, b) => b.distance - a.distance
+
+    )[0];
+
+    const choices = [];
+
+    const used = new Set();
+
+    function addChoice(route, name) {
+
+      if (!route) return;
+
+      const key = JSON.stringify(
+
+        route.points
+
+      );
+
+      if (used.has(key)) return;
+
+      used.add(key);
+
+      choices.push({
+
+        route,
+
+        name
+
+      });
+    }
+
+    addChoice(
+
+      recommended,
+
+      "Recommended"
+
+    );
+
+    addChoice(
+
+      shortest,
+
+      "Shortest walk"
+
+    );
+
+    addChoice(
+
+      gentlest,
+
+      "Gentle walk"
+
+    );
+
+    if (choices.length < 3) {
+
+      addChoice(
+
+        longer,
+
+        "Longer walk"
+
+      );
+
+    }
+
+    if (choices.length < 3) {
+
+      const remaining = [...eligible].sort(
+
+        (a, b) =>
+
+          Math.abs(a.distance - 280) -
+
+          Math.abs(b.distance - 280)
+
+      );
+
+      for (const route of remaining) {
+
+        if (choices.length >= 3) break;
+
+        addChoice(
+
+          route,
+
+          "Alternative walk"
+
+        );
+
+      }
+    }
+
+    return choices.slice(0, 3);
+  }
+
+  // =====================================
+  // Start and end markers
+  // =====================================
+
+  function drawEndpoints(target, route) {
+
+    const start = route.points[0];
+
+    const end = route.points[
+
+      route.points.length - 1
+
+    ];
+
+    L.circleMarker(start, {
+
+      radius: 7,
+
+      color: "#FFFFFF",
+
+      weight: 3,
+
+      fillColor: "#285C43",
+
+      fillOpacity: 1
+
+    })
+
+      .addTo(target)
+
+      .bindTooltip("Start", {
+
+        permanent: true,
+
+        direction: "bottom",
+
+        offset: [0, 10],
+
+        className: "aw31-point-label"
+
+      });
+
+    L.circleMarker(end, {
+
+      radius: 7,
+
+      color: "#FFFFFF",
+
+      weight: 3,
+
+      fillColor: "#173F2D",
+
+      fillOpacity: 1
+
+    })
+
+      .addTo(target)
+
+      .bindTooltip("End", {
+
+        permanent: true,
+
+        direction: "top",
+
+        offset: [0, -10],
+
+        className: "aw31-point-label"
+
+      });
+  }
+
+  // =====================================
+  // Course recommendation
+  // =====================================
+
+  async function findRoute() {
+
+    const run = ++revision;
+
+    showScreen("recommendation");
+
+    const screen = $("recommendation");
+
+    const box = screen.querySelector(
+
+      ".map-placeholder"
+
     );
 
     resultMap?.remove();
-    resultMap=null;
 
-    box.style.cssText=
-      'display:block;'+
-      'background:transparent;'+
-      'border:0;'+
-      'padding:0;'+
-      'text-align:left';
+    resultMap = null;
 
-    screen.querySelector('.route-stats')
-      .hidden=true;
+    box.style.cssText =
 
-    screen.querySelector('.primary-button')
-      .disabled=true;
+      "display:block;" +
 
-    screen.querySelector('.notice p')
-      .textContent=
-        'Estimated terrain grades are not accessibility certification.';
+      "background:transparent;" +
 
-    const message=(title,body)=>{
+      "border:0;" +
+
+      "padding:0;" +
+
+      "text-align:left";
+
+    screen.querySelector(".route-stats")
+
+      .hidden = true;
+
+    screen.querySelector(".primary-button")
+
+      .disabled = true;
+
+    screen.querySelector(".notice p")
+
+      .textContent =
+
+        "Estimated terrain. Actual conditions may differ.";
+
+    function message(title, body) {
 
       box.replaceChildren();
 
-      const h=document.createElement('h2');
-      const p=document.createElement('p');
+      const h = document.createElement("h2");
 
-      h.textContent=title;
-      p.textContent=body;
+      const p = document.createElement("p");
 
-      box.append(h,p);
-    };
+      h.textContent = title;
+
+      p.textContent = body;
+
+      box.append(h, p);
+    }
 
     message(
-      'Analyzing routes...',
-      'Reading local files.'
+
+      "Finding your routes...",
+
+      "Preparing walking courses."
+
     );
 
-    if(task){
+    try {
 
-      await task;
+      if (task) {
 
-    }else if(!routes.length||terrainError){
+        await task;
 
-      await data();
-    }
+      } else if (!routes.length || terrainError) {
 
-    if(run!==revision||screen.hidden)return;
+        await data();
 
-    const p=prefs();
-
-    if(pathError||!routes.length){
-
-      message(
-        'Path data unavailable',
-        pathError||'No connected courses'
-      );
-
-      return;
-    }
-
-    if(p.lowSlope&&terrainError){
-
-      message(
-        'Terrain analysis unavailable',
-        terrainError
-      );
-
-      return;
-    }
-
-    const route=
-      window.AllWaysSlope?.recommend(routes,p)
-      ||
-      (
-        !window.AllWaysSlope &&
-        !p.lowSlope &&
-        !p.noStairs &&
-        !p.avoidUneven
-
-        ?routes.slice().sort(
-          (a,b)=>a.distance-b.distance
-        )[0]
-
-        :null
-      );
-
-    if(!route){
-
-      message(
-        'No matching course',
-
-        `${routes.length} candidates; `+
-        `${routes.filter(
-          r=>r.slope?.coverage>=.999
-        ).length} with complete terrain coverage. `+
-        'Stair-free and surface requirements need verified data.'
-      );
-
-      return;
-    }
-
-    $('route-start').textContent='Yurim Park';
-
-    $('route-destination').textContent=
-      route.name;
-
-    box.innerHTML=`
-
-      <h2>${route.name}</h2>
-
-      <p>
-
-        Automatically generated walking course
-        · ${Math.round(route.distance)} m
-
-      </p>
-
-      <div id="aw22-result"
-        style="
-          height:340px;
-          border-radius:8px;
-          z-index:1">
-      </div>
-
-      <div id="aw22-slope"></div>
-    `;
-
-    if(route.slope){
-
-      window.AllWaysSlope.renderPanel(
-        $('aw22-slope'),
-        route
-      );
-    }
-
-    $('preference-summary').replaceChildren();
-
-    for(const [k,v] of Object.entries(p)){
-
-      if(v!==true)continue;
-
-      const row=document.createElement('p');
-
-      row.textContent=
-
-        k+': '+
-
-        (
-          ['lowSlope','noStairs'].includes(k)
-
-          ?'Evaluated (estimate / map tags)'
-
-          :'Not evaluated'
-        );
-
-      $('preference-summary').append(row);
-    }
-
-    try{
-
-      await mapLibrary();
-
-      if(run!==revision||screen.hidden)return;
-
-      resultMap=makeMap('aw22-result');
-
-      const l=L.layerGroup().addTo(resultMap);
-
-      if(route.slope){
-
-        window.AllWaysSlope.drawSlope(
-          l,
-          route
-        );
-
-      }else{
-
-        L.polyline(route.points,{
-          color:green,
-          weight:6
-        }).addTo(l);
       }
 
-      resultMap.fitBounds(
-        route.points,
-        {
-          padding:[25,25],
-          maxZoom:19
-        }
+    } catch (error) {
+
+      message(
+
+        "Unable to prepare routes",
+
+        error.message
+
       );
 
-    }catch(e){
-
-      $('aw22-result').textContent=e.message;
+      return;
     }
+
+    if (run !== revision || screen.hidden) {
+
+      return;
+
+    }
+
+    const p = prefs();
+
+    // =====================================
+    // Check data availability
+    // =====================================
+
+    if (pathError || !routes.length) {
+
+      message(
+
+        "Route data unavailable",
+
+        "Please reload map data in About & Data."
+
+      );
+
+      return;
+    }
+
+    if (p.lowSlope && terrainError) {
+
+      message(
+
+        "Terrain unavailable",
+
+        "Please reload map data in About & Data."
+
+      );
+
+      return;
+    }
+
+    // =====================================
+    // Accessibility requirements
+    // =====================================
+
+    const eligible = routes.filter(route => {
+
+      if (
+
+        p.noStairs &&
+
+        route.steps !== false
+
+      ) {
+
+        return false;
+
+      }
+
+      if (p.avoidUneven) {
+
+        return false;
+
+      }
+
+      if (p.lowSlope) {
+
+        if (
+
+          !route.slope ||
+
+          route.slope.coverage < 0.999 ||
+
+          !Number.isFinite(
+
+            route.slope.averageGrade
+
+          ) ||
+
+          !Number.isFinite(
+
+            route.slope.maximumGrade
+
+          )
+
+        ) {
+
+          return false;
+
+        }
+      }
+
+      return (
+
+        Array.isArray(route.points) &&
+
+        route.points.length >= 2 &&
+
+        route.distance > 0
+
+      );
+    });
+
+    if (!eligible.length) {
+
+      message(
+
+        "No matching walk",
+
+        p.noStairs
+
+          ? "Stair-free access has not been verified for these courses."
+
+          : "Try changing your walking preferences."
+
+      );
+
+      return;
+    }
+
+    const choices = compareCourses(
+
+      eligible,
+
+      p
+
+    );
+
+    if (!choices.length) {
+
+      message(
+
+        "No available walk",
+
+        "Try changing your walking preferences."
+
+      );
+
+      return;
+    }
+
+    installComparisonStyles();
+
+    let selectedIndex = 0;
+
+    let renderToken = 0;
+
+    // =====================================
+    // Render the selected course
+    // =====================================
+
+    async function renderChoice(index) {
+
+      if (
+
+        run !== revision ||
+
+        screen.hidden
+
+      ) return;
+
+      const token = ++renderToken;
+
+      selectedIndex = index;
+
+      const choice = choices[index];
+
+      const route = choice.route;
+
+      resultMap?.remove();
+
+      resultMap = null;
+
+      $("route-start").textContent =
+
+        "Yurim Park";
+
+      $("route-destination").textContent =
+
+        choice.name;
+
+      // Preserve existing v3.0 UI IDs.
+
+      box.innerHTML = `
+
+        <h2>${choice.name}</h2>
+
+        <p>
+
+          Automatically generated walking course
+
+          · ${Math.round(route.distance)} m
+
+        </p>
+
+        <div id="aw31-comparison"></div>
+
+        <div id="aw22-result"
+
+          style="
+
+            height:340px;
+
+            border-radius:8px;
+
+            overflow:hidden;
+
+            z-index:1;
+
+          ">
+
+        </div>
+
+        <div id="aw22-slope"></div>
+
+      `;
+
+      // =====================================
+      // Course selection buttons
+      // =====================================
+
+      const comparison = $("aw31-comparison");
+
+      const heading = document.createElement(
+
+        "div"
+
+      );
+
+      heading.className =
+
+        "aw31-comparison-title";
+
+      heading.textContent =
+
+        choices.length > 1
+
+          ? "Choose a walk"
+
+          : "Available walk";
+
+      comparison.appendChild(heading);
+
+      const cards = document.createElement(
+
+        "div"
+
+      );
+
+      cards.className = "aw31-choices";
+
+      choices.forEach((item, i) => {
+
+        const r = item.route;
+
+        const meters =
+
+          Math.round(r.distance);
+
+        const minutes = Math.max(
+
+          1,
+
+          Math.ceil(r.distance / 55)
+
+        );
+
+        const grade =
+
+          r.slope?.averageGrade;
+
+        const gradeText =
+
+          r.slope?.coverage >= 0.999 &&
+
+          Number.isFinite(grade)
+
+            ? grade.toFixed(1) + "%"
+
+            : "Unknown";
+
+        const button = document.createElement(
+
+          "button"
+
+        );
+
+        button.type = "button";
+
+        button.className = "aw31-choice";
+
+        button.setAttribute(
+
+          "aria-pressed",
+
+          String(i === selectedIndex)
+
+        );
+
+        button.innerHTML = `
+
+          <span>
+
+            <span class="aw31-choice-name">
+
+              ${item.name}
+
+            </span>
+
+            <span class="aw31-choice-meta">
+
+              ${meters} m · ${minutes} min
+
+            </span>
+
+          </span>
+
+          <span class="aw31-choice-grade">
+
+            <strong>${gradeText}</strong>
+
+            <small>Est. avg. grade</small>
+
+          </span>
+
+        `;
+
+        button.onclick = () => {
+
+          if (i === selectedIndex) return;
+
+          renderChoice(i);
+
+        };
+
+        cards.appendChild(button);
+
+      });
+
+      comparison.appendChild(cards);
+
+      // =====================================
+      // Actual DEM analysis
+      // =====================================
+
+      if (
+
+        route.slope &&
+
+        window.AllWaysSlope
+
+      ) {
+
+        window.AllWaysSlope.renderPanel(
+
+          $("aw22-slope"),
+
+          route
+
+        );
+
+      } else {
+
+        $("aw22-slope").textContent =
+
+          "Terrain estimate unavailable.";
+
+      }
+
+      $("preference-summary")
+
+        .replaceChildren();
+
+      // =====================================
+      // Render selected route on real map
+      // =====================================
+
+      try {
+
+        await mapLibrary();
+
+        if (
+
+          run !== revision ||
+
+          token !== renderToken ||
+
+          screen.hidden
+
+        ) return;
+
+        resultMap = makeMap(
+
+          "aw22-result"
+
+        );
+
+        const routeLayer =
+
+          L.layerGroup().addTo(resultMap);
+
+        if (
+
+          route.slope &&
+
+          window.AllWaysSlope
+
+        ) {
+
+          window.AllWaysSlope.drawSlope(
+
+            routeLayer,
+
+            route,
+
+            true
+
+          );
+
+        } else {
+
+          L.polyline(route.points, {
+
+            color: green,
+
+            weight: 6
+
+          }).addTo(routeLayer);
+
+        }
+
+        // Actual first and last OSM points.
+
+        drawEndpoints(
+
+          routeLayer,
+
+          route
+
+        );
+
+        resultMap.fitBounds(
+
+          route.points,
+
+          {
+
+            padding: [45, 45],
+
+            maxZoom: 19
+
+          }
+
+        );
+
+        requestAnimationFrame(() => {
+
+          if (token === renderToken) {
+
+            resultMap?.invalidateSize();
+
+          }
+
+        });
+
+      } catch (error) {
+
+        if (
+
+          token !== renderToken ||
+
+          run !== revision
+
+        ) return;
+
+        const element = $("aw22-result");
+
+        if (element) {
+
+          element.textContent =
+
+            "Map temporarily unavailable.";
+
+        }
+
+        console.warn(error);
+      }
+    }
+
+    await renderChoice(0);
   }
 
   // =====================================
   // Initialization
   // =====================================
 
-  if(typeof document==='undefined'){
+  if (typeof document === "undefined") {
 
-    globalThis.AWGenerateRoutes=generateRoutes;
+    globalThis.AWGenerateRoutes =
+
+      generateRoutes;
 
     return;
   }
@@ -792,31 +1963,52 @@
 
   data();
 
-  mapLibrary().then(()=>{
+  mapLibrary().then(() => {
 
-    homeMap=makeMap('aw22-map');
+    homeMap = makeMap(
+
+      "aw22-map"
+
+    );
 
     drawHome();
 
-  }).catch(e=>{
+  }).catch(error => {
 
-    $('aw22-map').textContent=e.message;
-  });
+    const element = $("aw22-map");
 
-  new MutationObserver(()=>{
+    if (element) {
 
-    if(!$('home').hidden){
+      element.textContent = error.message;
 
-      requestAnimationFrame(
-        ()=>homeMap?.invalidateSize()
-      );
     }
 
-  }).observe($('home'),{
-
-    attributes:true,
-
-    attributeFilter:['hidden']
   });
+
+  new MutationObserver(() => {
+
+    if (!$("home").hidden) {
+
+      requestAnimationFrame(() => {
+
+        homeMap?.invalidateSize();
+
+      });
+
+    }
+
+  }).observe($("home"), {
+
+    attributes: true,
+
+    attributeFilter: ["hidden"]
+
+  });
+
+  console.info(
+
+    "AllWays v3.1 route comparison loaded."
+
+  );
 
 })();
