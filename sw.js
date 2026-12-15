@@ -1,191 +1,186 @@
 
-/* AllWays v2.0 Service Worker */
+/* AllWays v2.2 */
 
-const CACHE_NAME = "allways-v2.0";
+const CACHE_NAME = 'allways-v2.2';
 
 const FILES = [
-  "./",
-  "./index.html",
-  "./style.css",
-  "./app.js",
-  "./map.js",
-  "./environment.js",
-  "./environment.js?v=1.7",
-  "./environment.js?v=1.8",
-  "./environment.js?v=1.9",
-  "./slope.js",
-  "./slope.js?v=1.9",
-  "./slope.js?v=2.0",
-  "./terrain.json",
-  "./terrain.json?v=2.0"
+
+  './',
+
+  './index.html',
+
+  './style.css',
+
+  './app.js',
+
+  './map.js',
+
+  './environment.js',
+
+  './environment.js?v=2.1',
+
+  './environment.js?v=2.2',
+
+  './slope.js',
+
+  './slope.js?v=2.2',
+
+  './terrain.json?v=2.0',
+
+  './paths.json?v=2.2'
+
 ];
 
-// ========================================
-// Install
-// ========================================
+// =====================================
+// Installation
+// =====================================
 
-self.addEventListener("install", event => {
+self.addEventListener('install', event => {
 
-  event.waitUntil(
+  event.waitUntil((async () => {
 
-    (async () => {
+    const cache = await caches.open(
+      CACHE_NAME
+    );
 
-      const cache = await caches.open(CACHE_NAME);
+    await Promise.allSettled(
 
-      await Promise.allSettled(
+      FILES.map(async file => {
 
-        FILES.map(async file => {
+        const request = new Request(
 
-          const request = new Request(file, {
-            cache: "reload"
-          });
+          new URL(
+            file,
+            self.registration.scope
+          ),
 
-          const response = await fetch(request);
+          {cache:'reload'}
 
-          if (response.ok) {
+        );
 
-            await cache.put(request, response);
-
-          }
-
-        })
-
-      );
-
-      await self.skipWaiting();
-
-    })()
-
-  );
-
-});
-
-// ========================================
-// Activate
-// ========================================
-
-self.addEventListener("activate", event => {
-
-  event.waitUntil(
-
-    (async () => {
-
-      const keys = await caches.keys();
-
-      await Promise.all(
-
-        keys
-          .filter(key =>
-            key.startsWith("allways-") &&
-            key !== CACHE_NAME
-          )
-          .map(key => caches.delete(key))
-
-      );
-
-      await self.clients.claim();
-
-    })()
-
-  );
-
-});
-
-// ========================================
-// Fetch
-// ========================================
-
-self.addEventListener("fetch", event => {
-
-  const request = event.request;
-
-  if (request.method !== "GET") return;
-
-  const url = new URL(request.url);
-
-  // External map tiles and APIs
-  // are not cached by this service worker.
-
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  if (!url.pathname.startsWith(
-    new URL(self.registration.scope).pathname
-  )) {
-    return;
-  }
-
-  // Network-first strategy
-
-  event.respondWith(
-
-    (async () => {
-
-      const cache = await caches.open(CACHE_NAME);
-
-      try {
-
-        const response = await fetch(request, {
-          cache: "no-cache"
-        });
+        const response = await fetch(request);
 
         if (response.ok) {
 
           await cache.put(
             request,
-            response.clone()
+            response
           );
 
-          return response;
-
         }
+      })
 
-        const cached = await cache.match(request);
+    );
 
-        return cached || response;
+    await self.skipWaiting();
 
-      } catch (error) {
+  })());
 
-        const cached = await cache.match(request);
+});
 
-        if (cached) return cached;
+// =====================================
+// Delete old caches
+// =====================================
 
-        if (request.mode === "navigate") {
+self.addEventListener('activate', event => {
 
-          const home = await cache.match(
-            "./index.html"
-          );
+  event.waitUntil((async () => {
 
-          if (home) return home;
+    await Promise.all(
 
-        }
+      (await caches.keys())
 
-        return new Response(
-          "AllWays: resource unavailable.",
-          {
-            status: 503,
-            headers: {
-              "Content-Type": "text/plain"
-            }
-          }
+        .filter(k =>
+          k.startsWith('allways-') &&
+          k !== CACHE_NAME
+        )
+
+        .map(k => caches.delete(k))
+
+    );
+
+    await self.clients.claim();
+
+  })());
+
+});
+
+// =====================================
+// Network-first loading
+// =====================================
+
+self.addEventListener('fetch', event => {
+
+  const request = event.request;
+
+  if (
+    request.method !== 'GET' ||
+    !request.url.startsWith(
+      self.registration.scope
+    )
+  ) return;
+
+  event.respondWith((async () => {
+
+    const cache = await caches.open(
+      CACHE_NAME
+    );
+
+    try {
+
+      const response = await fetch(
+        request,
+        {cache:'no-cache'}
+      );
+
+      if (response.ok) {
+
+        await cache.put(
+          request,
+          response.clone()
         );
 
       }
 
-    })()
+      return response;
 
-  );
+    } catch (error) {
+
+      return
+
+        (await cache.match(request))
+
+        ||
+
+        (
+          request.mode === 'navigate' &&
+
+          await cache.match('./index.html')
+        )
+
+        ||
+
+        new Response(
+
+          'AllWays: resource unavailable.',
+
+          {status:503}
+
+        );
+
+    }
+
+  })());
 
 });
 
-// ========================================
-// Force service worker update
-// ========================================
+// =====================================
+// Update service worker
+// =====================================
 
-self.addEventListener("message", event => {
+self.addEventListener('message', event => {
 
-  if (event.data?.type === "SKIP_WAITING") {
+  if (event.data?.type === 'SKIP_WAITING') {
 
     self.skipWaiting();
 
