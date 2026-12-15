@@ -3902,6 +3902,7 @@
   installStyles();
 
   initUI();
+  initFixedEndpoints();
 
   data();
 
