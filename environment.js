@@ -2,270 +2,202 @@
 "use strict";
 
 /*
- * AllWays v1.7
- * Yurim Cultural Park
+ * AllWays v1.8
+ * Yurim Park Presentation Prototype
  *
- * Live OSM map
- * Field-surveyed routes
- * GPS / DEM / Vegetation / Solar position
+ * Real map and mapped walking paths
+ * Automatic demonstration route selection
+ * GPS / DEM / vegetation
+ *
+ * No user route editing.
  */
 
 (() => {
 
   const PARK = {
-    name: "Yurim Cultural Park",
+    name: "Yurim Park",
     lat: 36.36096,
     lon: 127.35771,
     zoom: 17,
     radius: 450
   };
 
-  const ROUTES = {
-    A: {
-      name: "Route A",
-      description: "Fringe Tree Path",
-      color: "#DC7629"
-    },
-    B: {
-      name: "Route B",
-      description: "Metasequoia Path",
-      color: "#C7A21B"
-    },
-    C: {
-      name: "Route C",
-      description: "Waterside Path",
-      color: "#285C43"
-    }
+  const COLORS = {
+    green: "#285C43",
+    orange: "#D57932",
+    yellow: "#C4A020",
+    blue: "#387ECF",
+    path: "#74846E"
   };
 
-  const STORAGE = "allways.yurim.routes.v1";
+  const ROUTE_TYPES = [
+
+    {
+      id: "A",
+      name: "Route A",
+      description: "Short Walk",
+      color: COLORS.orange
+    },
+
+    {
+      id: "B",
+      name: "Route B",
+      description: "Leisure Walk",
+      color: COLORS.yellow
+    },
+
+    {
+      id: "C",
+      name: "Route C",
+      description: "Scenic Walk",
+      color: COLORS.green
+    }
+  ];
 
   const CDN = [
+
     "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/",
+
     "https://unpkg.com/leaflet@1.9.4/dist/"
   ];
 
   const OVERPASS = [
+
     "https://overpass-api.de/api/interpreter",
+
     "https://overpass.kumi.systems/api/interpreter"
   ];
+
+  const ATTRIBUTION =
+
+    '&copy; <a href="https://www.openstreetmap.org/copyright">' +
+    'OpenStreetMap contributors</a>';
 
   const $ = id =>
     document.getElementById(id);
 
   let map = null;
-  let tiles = null;
-  let pathsLayer = null;
-  let routesLayer = null;
-  let editingLayer = null;
+  let resultMap = null;
+
+  let pathLayer = null;
+  let routeLayer = null;
+  let resultLayer = null;
+
+  let baseLayer = null;
+  let resultBaseLayer = null;
+
   let gpsMarker = null;
   let gpsCircle = null;
 
   let osmPaths = [];
-  let selectedRoute = "all";
-  let editingRoute = null;
-  let editingPoints = [];
+  let routes = [];
+
+  let selectedRoute = null;
+  let recommendation = null;
+
+  let loading = false;
+  let libraryPromise = null;
 
   let watchId = null;
-  let requestId = 0;
+  let locationToken = 0;
   let position = null;
+  let centerOnNextLocation = false;
 
-  let vegetation = null;
-
-  let mapLoading = false;
-  let pathsLoading = false;
   let conditionsLoading = false;
-  let libraryPromise = null;
+  let lastConditionRequest = 0;
   let lastPathRequest = 0;
-  let lastConditionsRequest = 0;
 
-  let routeData = {
-    A: [],
-    B: [],
-    C: []
-  };
+  /* ==============================
+     Network requests
+  ============================== */
 
-  /* =============================
-     Geographic calculations
-  ============================= */
+  async function fetchJSON(url, timeout = 22000) {
 
-  function distance(a, b) {
+    const controller =
+      new AbortController();
 
-    const R = 6371000;
-    const rad = Math.PI / 180;
+    const timer = setTimeout(
+      () => controller.abort(),
+      timeout
+    );
 
-    const dLat =
-      (b[0] - a[0]) * rad;
+    try {
 
-    const dLon =
-      (b[1] - a[1]) * rad;
+      const response = await fetch(url, {
 
-    const h =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos(a[0] * rad) *
-      Math.cos(b[0] * rad) *
-      Math.sin(dLon / 2) ** 2;
+        signal: controller.signal,
 
-    return 2 * R *
-      Math.asin(
-        Math.sqrt(Math.min(1, h))
-      );
+        credentials: "omit"
+      });
+
+      if (!response.ok) {
+
+        throw new Error(
+          "HTTP " + response.status
+        );
+      }
+
+      return await response.json();
+
+    } finally {
+
+      clearTimeout(timer);
+    }
   }
 
-  function routeLength(points) {
+  async function queryOSM(query) {
 
-    let total = 0;
+    for (const endpoint of OVERPASS) {
 
-    for (let i = 1; i < points.length; i++) {
+      try {
 
-      total += distance(
-        points[i - 1],
-        points[i]
-      );
+        const result = await fetchJSON(
+
+          endpoint + "?data=" +
+
+          encodeURIComponent(query),
+
+          25000
+        );
+
+        if (
+          result.remark ||
+          !Array.isArray(result.elements)
+        ) {
+
+          throw new Error(
+            "Incomplete OSM response"
+          );
+        }
+
+        return result.elements;
+
+      } catch (error) {
+
+        console.warn(
+          "OSM request failed",
+          error
+        );
+      }
     }
 
-    return total;
-  }
-
-  function validPoint(p) {
-
-    return (
-      Array.isArray(p) &&
-      p.length === 2 &&
-      p.every(Number.isFinite) &&
-      Math.abs(p[0]) <= 90 &&
-      Math.abs(p[1]) <= 180 &&
-      distance(
-        p,
-        [PARK.lat, PARK.lon]
-      ) <= 1200
+    throw new Error(
+      "OSM data unavailable"
     );
   }
 
-  function validateRoutes(data) {
-
-    const source =
-      data?.routes || data;
-
-    if (!source ||
-        typeof source !== "object") {
-
-      throw new Error(
-        "Invalid route data"
-      );
-    }
-
-    const result = {};
-
-    for (const id of ["A", "B", "C"]) {
-
-      const points = source[id];
-
-      if (
-        !Array.isArray(points) ||
-        points.length > 3000 ||
-        !points.every(validPoint)
-      ) {
-
-        throw new Error(
-          "Invalid coordinates for Route " + id
-        );
-      }
-
-      if (points.length === 1) {
-
-        throw new Error(
-          "A route needs at least two points"
-        );
-      }
-
-      result[id] = points.map(p => [
-
-        Number(p[0].toFixed(7)),
-        Number(p[1].toFixed(7))
-      ]);
-    }
-
-    return result;
-  }
-
-  /* =============================
-     Route persistence
-  ============================= */
-
-  function saveRoutes() {
-
-    try {
-
-      localStorage.setItem(
-        STORAGE,
-        JSON.stringify(routeData)
-      );
-
-      return true;
-
-    } catch (error) {
-
-      return false;
-    }
-  }
-
-  async function loadRoutes() {
-
-    try {
-
-      const saved =
-        localStorage.getItem(STORAGE);
-
-      if (saved) {
-
-        routeData =
-          validateRoutes(
-            JSON.parse(saved)
-          );
-
-        return;
-      }
-
-    } catch (error) {
-
-      console.warn(error);
-    }
-
-    try {
-
-      const response = await fetch(
-        "./routes.json",
-        { cache: "no-cache" }
-      );
-
-      if (!response.ok) return;
-
-      routeData =
-        validateRoutes(
-          await response.json()
-        );
-
-    } catch (error) {
-
-      console.warn(
-        "Shared routes are unavailable.",
-        error
-      );
-    }
-  }
-
-  /* =============================
-     Leaflet loader
-  ============================= */
+  /* ==============================
+     Leaflet library
+  ============================== */
 
   function loadResource(url, type) {
 
     return new Promise(
       (resolve, reject) => {
 
-        const el =
+        const element =
           document.createElement(
+
             type === "css"
               ? "link"
               : "script"
@@ -273,17 +205,17 @@
 
         if (type === "css") {
 
-          el.rel = "stylesheet";
-          el.href = url;
+          element.rel = "stylesheet";
+          element.href = url;
 
         } else {
 
-          el.src = url;
+          element.src = url;
         }
 
         const timer = setTimeout(() => {
 
-          el.remove();
+          element.remove();
 
           reject(
             new Error("Resource timeout")
@@ -291,24 +223,26 @@
 
         }, 15000);
 
-        el.onload = () => {
+        element.onload = () => {
 
           clearTimeout(timer);
           resolve();
         };
 
-        el.onerror = () => {
+        element.onerror = () => {
 
           clearTimeout(timer);
 
-          el.remove();
+          element.remove();
 
           reject(
             new Error("Resource unavailable")
           );
         };
 
-        document.head.appendChild(el);
+        document.head.appendChild(
+          element
+        );
       }
     );
   }
@@ -348,7 +282,7 @@
         }
 
         throw new Error(
-          "Leaflet unavailable"
+          "Map library unavailable"
         );
 
       })().catch(error => {
@@ -362,9 +296,68 @@
     return libraryPromise;
   }
 
-  /* =============================
+  /* ==============================
+     Geographic calculations
+  ============================== */
+
+  function distance(a, b) {
+
+    const rad = Math.PI / 180;
+
+    const dLat =
+      (b[0] - a[0]) * rad;
+
+    const dLon =
+      (b[1] - a[1]) * rad;
+
+    const h =
+
+      Math.sin(dLat / 2) ** 2 +
+
+      Math.cos(a[0] * rad) *
+
+      Math.cos(b[0] * rad) *
+
+      Math.sin(dLon / 2) ** 2;
+
+    return 6371000 * 2 *
+
+      Math.asin(
+        Math.sqrt(Math.min(1, h))
+      );
+  }
+
+  function lengthOf(points) {
+
+    let total = 0;
+
+    for (
+      let i = 1;
+      i < points.length;
+      i++
+    ) {
+
+      total += distance(
+        points[i - 1],
+        points[i]
+      );
+    }
+
+    return total;
+  }
+
+  function formatDistance(meters) {
+
+    return meters >= 1000
+
+      ? (meters / 1000).toFixed(2) + " km"
+
+      : Math.round(meters) + " m";
+  }
+
+  /* ==============================
      Interface
-  ============================= */
+  ============================== */
 
   function createInterface() {
 
@@ -381,6 +374,30 @@
 
     if (!fields) return false;
 
+    /*
+     * The destination is not manually
+     * specified in this prototype.
+     */
+
+    [
+      "start-select",
+      "destination-select"
+
+    ].forEach(id => {
+
+      const input = $(id);
+
+      if (input) {
+
+        input.closest(".select-wrap")
+          ?.setAttribute("hidden", "");
+
+        document.querySelector(
+          'label[for="' + id + '"]'
+        )?.setAttribute("hidden", "");
+      }
+    });
+
     const section =
       document.createElement("section");
 
@@ -388,323 +405,152 @@
 
     section.innerHTML = `
 
-      <div class="aw-map-heading">
-        <h2>Park Map</h2>
-        <p>Yurim Cultural Park</p>
-      </div>
+      <div class="aw18-title">
 
-      <div class="aw-map-frame">
-        <div id="aw-live-map"
-             aria-label="Yurim Park walking route map">
+        <div>
+          <h2>Yurim Park</h2>
+          <p>Daejeon, South Korea</p>
         </div>
+
+        <span>Demo</span>
+
       </div>
 
-      <p id="aw-map-status"
-         class="aw-note"
+      <div class="aw18-map-frame">
+
+        <div
+          id="aw18-map"
+          aria-label="Interactive map of Yurim Park">
+        </div>
+
+        <div class="aw18-map-buttons">
+
+          <button
+            id="aw18-park"
+            aria-label="Center map on Yurim Park">
+
+            Park
+
+          </button>
+
+          <button
+            id="aw18-location"
+            aria-label="Show my location">
+
+            <svg viewBox="0 0 24 24"
+                 fill="none"
+                 stroke="currentColor"
+                 stroke-width="1.7"
+                 aria-hidden="true">
+
+              <circle cx="12" cy="12" r="7"/>
+              <circle cx="12" cy="12" r="2"/>
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+
+            </svg>
+
+          </button>
+
+        </div>
+
+      </div>
+
+      <p id="aw18-map-status"
+         class="aw18-note"
          role="status">
-        Loading map...
+
+        Loading park map...
+
       </p>
 
-      <div class="aw-controls">
+      <button
+        id="aw18-retry"
+        class="text-button"
+        hidden>
 
-        <button id="aw-center-park"
-                class="secondary-button">
-          Park
-        </button>
+        Reload map data
 
-        <button id="aw-center-gps"
-                class="secondary-button">
-          My location
-        </button>
-
-      </div>
-
-      <div class="aw-route-tabs"
-           aria-label="Select route">
-
-        <button data-route="all"
-                aria-pressed="true">
-          All
-        </button>
-
-        <button data-route="A"
-                aria-pressed="false">
-          Route A
-        </button>
-
-        <button data-route="B"
-                aria-pressed="false">
-          Route B
-        </button>
-
-        <button data-route="C"
-                aria-pressed="false">
-          Route C
-        </button>
-
-      </div>
-
-      <div id="aw-route-list"></div>
-
-      <label class="aw-checkbox">
-
-        <input type="checkbox"
-               id="aw-show-paths"
-               checked>
-
-        Show mapped walking paths
-
-      </label>
-
-      <button id="aw-retry"
-              class="text-button"
-              hidden>
-        Retry map data
       </button>
 
-      <details class="aw-details"
-               id="aw-editor">
+      <div id="aw18-route-list"></div>
 
-        <summary>Route setup</summary>
+      <p class="aw18-note">
+        Demo walking courses are generated
+        from mapped path segments.
+        They are not verified survey tracks.
+      </p>
 
-        <p class="aw-note">
-          Select a surveyed route, then tap
-          its actual walking path on the map.
-          Add points in walking order.
+      <details class="aw18-details">
+
+        <summary>Location services</summary>
+
+        <div class="aw18-actions">
+
+          <button
+            class="secondary-button"
+            id="aw18-gps-once">
+
+            My location
+
+          </button>
+
+          <button
+            class="secondary-button"
+            id="aw18-gps-live">
+
+            Live tracking
+
+          </button>
+
+        </div>
+
+        <button
+          class="secondary-button"
+          id="aw18-gps-stop"
+          hidden>
+
+          Stop tracking
+
+        </button>
+
+        <p id="aw18-gps-status"
+           class="aw18-note"
+           role="status">
+
+          Location is not enabled.
+
         </p>
 
-        <label for="aw-edit-route">
-          Select route
-        </label>
-
-        <select id="aw-edit-route">
-
-          <option value="A">
-            Route A — Fringe Tree Path
-          </option>
-
-          <option value="B">
-            Route B — Metasequoia Path
-          </option>
-
-          <option value="C">
-            Route C — Waterside Path
-          </option>
-
-        </select>
-
-        <div class="aw-controls">
-
-          <button id="aw-edit-start"
-                  class="secondary-button">
-            Edit route
-          </button>
-
-          <button id="aw-edit-new"
-                  class="secondary-button">
-            Draw new route
-          </button>
-
-        </div>
-
-        <div id="aw-edit-controls" hidden>
-
-          <label class="aw-checkbox">
-
-            <input id="aw-snap"
-                   type="checkbox"
-                   checked>
-
-            Snap to mapped paths
-
-          </label>
-
-          <p class="aw-note"
-             id="aw-edit-status"
-             role="status">
-          </p>
-
-          <div class="aw-controls">
-
-            <button id="aw-undo"
-                    class="secondary-button">
-              Undo point
-            </button>
-
-            <button id="aw-cancel"
-                    class="secondary-button">
-              Cancel
-            </button>
-
-          </div>
-
-          <button id="aw-save"
-                  class="primary-button">
-            Save route
-          </button>
-
-        </div>
-
-        <div class="aw-controls">
-
-          <button id="aw-export"
-                  class="secondary-button">
-            Export routes
-          </button>
-
-          <button id="aw-import"
-                  class="secondary-button">
-            Import routes
-          </button>
-
-        </div>
-
-        <textarea id="aw-json"
-                  rows="8"
-                  aria-label="Route JSON data"
-                  placeholder="Route data will appear here."
-                  hidden></textarea>
-
-        <button id="aw-download"
-                class="text-button"
-                hidden>
-          Download routes.json
-        </button>
-
-        <button id="aw-apply-json"
-                class="secondary-button"
-                hidden>
-          Apply imported data
-        </button>
-
-        <p class="aw-note"
-           id="aw-editor-message"
-           role="status"></p>
-
-        <p class="aw-note">
-          Routes are manually aligned to
-          the map using field observations.
-          They are not survey-grade GPS
-          recordings or certified accessible
-          routes.
+        <p class="aw18-note">
+          Location is not stored.
+          Centering the map on your position
+          requests map tiles for that area.
         </p>
 
       </details>
 
-      <section class="aw-section">
+      <details class="aw18-details">
 
-        <div class="aw-section-heading">
+        <summary>Park conditions</summary>
 
-          <h2>Current location</h2>
+        <button
+          class="secondary-button"
+          id="aw18-conditions">
 
-          <span id="aw-gps-state">
-            Not enabled
-          </span>
+          Load environmental data
 
-        </div>
-
-        <div class="aw-controls">
-
-          <button id="aw-gps-once"
-                  class="secondary-button">
-            Get location
-          </button>
-
-          <button id="aw-gps-live"
-                  class="secondary-button">
-            Live tracking
-          </button>
-
-        </div>
-
-        <button id="aw-gps-stop"
-                class="secondary-button"
-                hidden>
-          Stop location access
         </button>
 
-        <dl class="aw-data">
-
-          <div>
-            <dt>Latitude</dt>
-            <dd id="env-latitude">—</dd>
-          </div>
-
-          <div>
-            <dt>Longitude</dt>
-            <dd id="env-longitude">—</dd>
-          </div>
-
-          <div>
-            <dt>Accuracy</dt>
-            <dd id="env-accuracy">—</dd>
-          </div>
-
-          <div>
-            <dt>Last updated</dt>
-            <dd id="env-gps-time">—</dd>
-          </div>
-
-        </dl>
-
-        <p id="env-gps-message"
-           class="aw-note"
-           role="status">
-
-          Location access is optional.
-
-        </p>
-
-        <p class="aw-note">
-          GPS coordinates are not stored.
-          Centering the map on your location
-          requests tiles for that area.
-        </p>
-
-      </section>
-
-      <section class="aw-section">
-
-        <div class="aw-section-heading">
-
-          <h2>Park Conditions</h2>
-
-          <button id="aw-conditions-load"
-                  class="text-button">
-            Load data
-          </button>
-
-        </div>
-
-        <p id="aw-conditions-status"
-           class="aw-note"
-           role="status">
-
-          Public environmental estimates
-          for Yurim Park.
-
-        </p>
-
-        <dl class="aw-data">
+        <dl class="aw18-data">
 
           <div>
             <dt>Elevation</dt>
-            <dd id="aw-elevation">—</dd>
+            <dd id="aw18-elevation">—</dd>
           </div>
 
           <div>
-            <dt>Elevation range</dt>
-            <dd id="aw-elevation-range">—</dd>
-          </div>
-
-          <div>
-            <dt>Mean terrain grade</dt>
-            <dd id="aw-slope">—</dd>
-          </div>
-
-          <div>
-            <dt>Maximum sampled grade</dt>
-            <dd id="aw-max-slope">—</dd>
+            <dt>Terrain grade</dt>
+            <dd id="aw18-grade">—</dd>
           </div>
 
           <div>
@@ -713,68 +559,35 @@
           </div>
 
           <div>
-            <dt>Mapped trees</dt>
-            <dd id="aw-trees">—</dd>
-          </div>
-
-          <div>
-            <dt>Mapped wooded features</dt>
-            <dd id="aw-woods">—</dd>
+            <dt>Mapped vegetation</dt>
+            <dd id="aw18-trees">—</dd>
           </div>
 
           <div>
             <dt>Shade potential</dt>
-            <dd id="aw-shade">Unknown</dd>
-          </div>
-
-          <div>
-            <dt>Sun elevation</dt>
-            <dd id="aw-sun">—</dd>
-          </div>
-
-          <div>
-            <dt>Sun direction</dt>
-            <dd id="aw-sun-direction">—</dd>
+            <dd id="aw18-shade">Unknown</dd>
           </div>
 
         </dl>
 
-        <details class="aw-details">
+        <p id="aw18-condition-status"
+           class="aw18-note"
+           role="status"></p>
 
-          <summary>Data sources</summary>
+        <p class="aw18-note">
+          Elevation: Copernicus DEM via
+          Open-Meteo. Terrain grade is
+          a park-level estimate, not a
+          measured walking-path slope.
+        </p>
 
-          <p class="aw-note">
-            Map and walking paths:
-            OpenStreetMap contributors.
-          </p>
+        <p class="aw18-note">
+          Vegetation information comes from
+          OpenStreetMap. Actual shade coverage
+          and accessibility are unverified.
+        </p>
 
-          <p class="aw-note">
-            Elevation:
-            Copernicus DEM GLO-90,
-            provided by Open-Meteo.
-          </p>
-
-          <p class="aw-note">
-            Terrain grades are estimated
-            from DEM samples, not measured
-            walking-path slopes.
-          </p>
-
-          <p class="aw-note">
-            Mapped vegetation indicates
-            possible shade. Actual shade
-            coverage is not calculated.
-          </p>
-
-          <a href="https://www.openstreetmap.org/copyright"
-             target="_blank"
-             rel="noopener noreferrer">
-            OpenStreetMap attribution
-          </a>
-
-        </details>
-
-      </section>
+      </details>
 
     `;
 
@@ -783,12 +596,33 @@
       section
     );
 
+    /*
+     * Simplify the main page.
+     */
+
+    $("plan-button").textContent =
+      "Find a route";
+
+    const notice =
+      home.querySelector(".notice p");
+
+    if (notice) {
+
+      notice.textContent =
+
+        "Explore walking routes in Yurim Park. " +
+
+        "This prototype combines real map data " +
+
+        "with demonstration route recommendations.";
+    }
+
     return true;
   }
 
-  /* =============================
-     Minimal design
-  ============================= */
+  /* ==============================
+     Minimal map-focused design
+  ============================== */
 
   function installStyles() {
 
@@ -801,22 +635,33 @@
         margin: 24px 0;
       }
 
-      .aw-map-heading {
+      .aw18-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 10px;
         margin-bottom: 12px;
       }
 
-      .aw-map-heading h2 {
-        font-size: 21px;
+      .aw18-title h2 {
+        font-size: 22px;
+        font-weight: 650;
         color: #173F2D;
       }
 
-      .aw-map-heading p {
+      .aw18-title p {
         font-size: 13px;
+        color: #59695E;
         margin-top: 4px;
+      }
+
+      .aw18-title > span {
+        font-size: 12px;
         color: #59695E;
       }
 
-      .aw-map-frame {
+      .aw18-map-frame {
+        position: relative;
         overflow: hidden;
         isolation: isolate;
         border: 1px solid #D5DED2;
@@ -824,226 +669,227 @@
         background: #E7EEE2;
       }
 
-      #aw-live-map {
+      #aw18-map,
+      #aw18-result-map {
         width: 100%;
         height: 440px;
         z-index: 1;
         background: #E7EEE2;
-        font-family: inherit;
       }
 
-      #aw-live-map .leaflet-tile-pane {
-        filter: saturate(0.65);
+      .aw18-map-frame .leaflet-tile-pane {
+        filter: saturate(0.75)
+                brightness(1.035);
       }
 
-      #aw-live-map .leaflet-bar a {
-        width: 44px;
-        height: 44px;
-        line-height: 44px;
+      .aw18-map-frame .leaflet-bar a {
+        width: 40px;
+        height: 40px;
+        line-height: 40px;
       }
 
-      #aw-live-map
+      .aw18-map-frame
       .leaflet-control-attribution {
-        font-size: 10px;
+        font-size: 9px;
       }
 
-      .aw-note {
-        margin: 10px 0;
-        color: #59695E;
-        font-size: 12px;
-        line-height: 1.7;
+      .aw18-map-buttons {
+        position: absolute;
+        right: 10px;
+        top: 10px;
+        z-index: 500;
+
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
       }
 
-      .aw-controls {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        margin: 12px 0;
-      }
+      .aw18-map-buttons button {
+        min-width: 44px;
+        height: 44px;
 
-      .aw-controls button {
-        margin: 0;
-        min-height: 46px;
-        font-size: 14px;
-      }
+        display: flex;
+        align-items: center;
+        justify-content: center;
 
-      .aw-route-tabs {
-        display: grid;
-        grid-template-columns:
-          repeat(4, minmax(0, 1fr));
+        padding: 8px;
+        border: 1px solid #CBD5C7;
+        border-radius: 6px;
+        background: white;
 
-        gap: 4px;
-        margin: 18px 0 8px;
-        border-bottom: 1px solid #D5DED2;
-      }
-
-      .aw-route-tabs button {
-        min-height: 46px;
-        padding: 8px 4px;
-        border: 0;
-        border-bottom: 2px solid transparent;
-        background: transparent;
-        color: #59695E;
         font-size: 13px;
-      }
-
-      .aw-route-tabs
-      button[aria-pressed="true"] {
+        font-weight: 600;
         color: #285C43;
-        border-bottom-color: #285C43;
-        font-weight: 700;
       }
 
-      .aw-route-row {
+      .aw18-map-buttons svg {
+        width: 23px;
+        height: 23px;
+      }
+
+      .aw18-note {
+        margin: 10px 0;
+        font-size: 12px;
+        color: #59695E;
+        line-height: 1.65;
+      }
+
+      .aw18-route-row {
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 14px 0;
+
+        padding: 15px 0;
+
         border-bottom: 1px solid #D5DED2;
       }
 
-      .aw-route-color {
-        width: 26px;
+      .aw18-swatch {
+        width: 25px;
         height: 5px;
         border-radius: 3px;
         flex-shrink: 0;
       }
 
-      .aw-route-copy {
+      .aw18-route-text {
         flex: 1;
       }
 
-      .aw-route-copy strong,
-      .aw-route-copy small {
+      .aw18-route-text strong,
+      .aw18-route-text small {
         display: block;
       }
 
-      .aw-route-copy strong {
-        font-size: 14px;
+      .aw18-route-text strong {
+        font-size: 15px;
+        font-weight: 600;
       }
 
-      .aw-route-copy small {
+      .aw18-route-text small {
         font-size: 12px;
         color: #59695E;
         margin-top: 3px;
       }
 
-      .aw-route-distance {
-        font-size: 13px;
-        color: #59695E;
-        text-align: right;
-      }
-
-      .aw-checkbox {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        min-height: 44px;
+      .aw18-distance {
         font-size: 14px;
+        color: #24362C;
+        font-weight: 600;
       }
 
-      .aw-checkbox input {
-        width: 19px;
-        height: 19px;
-        accent-color: #285C43;
-      }
-
-      .aw-details {
-        margin: 12px 0;
+      .aw18-details {
+        margin-top: 12px;
         border-bottom: 1px solid #D5DED2;
       }
 
-      .aw-details summary {
+      .aw18-details summary {
         min-height: 44px;
         padding: 12px 0;
+
         color: #285C43;
-        font-weight: 600;
         font-size: 14px;
+        font-weight: 600;
         cursor: pointer;
       }
 
-      .aw-details select {
-        width: 100%;
-        min-height: 48px;
-        margin-top: 8px;
-        padding: 10px;
-        border: 1px solid #D5DED2;
-        border-radius: 6px;
-        background: white;
+      .aw18-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
       }
 
-      #aw-json {
-        width: 100%;
-        margin: 12px 0;
-        padding: 12px;
-        border: 1px solid #D5DED2;
-        border-radius: 6px;
-        font-family: monospace;
+      .aw18-actions button {
+        margin: 0;
+        min-height: 46px;
         font-size: 13px;
       }
 
-      .aw-section {
-        margin-top: 24px;
-        padding-top: 18px;
-        border-top: 1px solid #D5DED2;
+      .aw18-data {
+        margin: 12px 0;
       }
 
-      .aw-section-heading {
+      .aw18-data > div {
         display: flex;
         justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
+        gap: 12px;
+        padding: 13px 0;
+        border-bottom: 1px solid #D5DED2;
       }
 
-      .aw-section-heading h2 {
-        font-size: 18px;
+      .aw18-data dt {
+        font-size: 13px;
+        color: #59695E;
       }
 
-      .aw-section-heading span {
+      .aw18-data dd {
+        margin: 0;
+        max-width: 55%;
+        font-size: 14px;
+        font-weight: 600;
+        text-align: right;
+      }
+
+      .aw18-result {
+        margin: 14px 0 24px;
+      }
+
+      .aw18-result-heading {
+        margin-bottom: 14px;
+      }
+
+      .aw18-result-heading h2 {
+        font-size: 21px;
+        color: #173F2D;
+      }
+
+      .aw18-result-heading p {
+        margin-top: 5px;
+        font-size: 13px;
+      }
+
+      .aw18-result-stats {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+
+        margin: 20px 0;
+        padding-bottom: 20px;
+        border-bottom: 1px solid #D5DED2;
+      }
+
+      .aw18-result-stats small {
+        display: block;
         font-size: 12px;
         color: #59695E;
       }
 
-      .aw-data {
-        margin: 12px 0;
-      }
-
-      .aw-data > div {
-        display: flex;
-        justify-content: space-between;
-        align-items: baseline;
-        gap: 14px;
-        padding: 12px 0;
-        border-bottom: 1px solid #D5DED2;
-      }
-
-      .aw-data dt {
-        font-size: 13px;
-        color: #59695E;
-      }
-
-      .aw-data dd {
-        margin: 0;
-        font-size: 14px;
-        font-weight: 600;
-        text-align: right;
-        max-width: 55%;
-        overflow-wrap: anywhere;
+      .aw18-result-stats strong {
+        display: block;
+        margin-top: 3px;
+        font-size: 24px;
+        color: #173F2D;
       }
 
       #environment-section [hidden] {
         display: none !important;
       }
 
+      #home .hero {
+        padding-bottom: 16px;
+      }
+
       @media (min-width: 700px) {
-        #aw-live-map {
-          height: 520px;
+
+        #aw18-map,
+        #aw18-result-map {
+          height: 540px;
         }
       }
 
       @media (max-width: 360px) {
-        #aw-live-map {
+
+        #aw18-map,
+        #aw18-result-map {
           height: 350px;
         }
       }
@@ -1053,93 +899,35 @@
     document.head.appendChild(style);
   }
 
-  /* =============================
-     Network access
-  ============================= */
+  /* ==============================
+     Actual map
+  ============================== */
 
-  async function fetchJSON(url, timeout = 20000) {
+  function addBaseMap(targetMap) {
 
-    const controller =
-      new AbortController();
+    const layer = L.tileLayer(
 
-    const timer = setTimeout(
-      () => controller.abort(),
-      timeout
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+
+      {
+
+        maxZoom: 20,
+        maxNativeZoom: 19,
+
+        attribution: ATTRIBUTION
+      }
     );
 
-    try {
+    layer.addTo(targetMap);
 
-      const response = await fetch(url, {
-
-        signal: controller.signal,
-        credentials: "omit",
-        cache: "no-store"
-
-      });
-
-      if (!response.ok) {
-
-        throw new Error(
-          "HTTP " + response.status
-        );
-      }
-
-      return await response.json();
-
-    } finally {
-
-      clearTimeout(timer);
-    }
+    return layer;
   }
-
-  async function overpass(query) {
-
-    for (const endpoint of OVERPASS) {
-
-      try {
-
-        const data = await fetchJSON(
-
-          endpoint + "?data=" +
-          encodeURIComponent(query),
-
-          25000
-        );
-
-        if (
-          data.remark ||
-          !Array.isArray(data.elements)
-        ) {
-
-          throw new Error(
-            "Incomplete map response"
-          );
-        }
-
-        return data.elements;
-
-      } catch (error) {
-
-        console.warn(error);
-      }
-    }
-
-    throw new Error(
-      "OSM data unavailable"
-    );
-  }
-
-  /* =============================
-     Live map
-  ============================= */
 
   async function initializeMap() {
 
-    if (
-      mapLoading ||
-      $("home").hidden ||
-      $("environment-section").hidden
-    ) return;
+    if (loading || $("home").hidden) {
+      return;
+    }
 
     if (map) {
 
@@ -1150,18 +938,13 @@
       return;
     }
 
-    mapLoading = true;
+    loading = true;
 
     try {
 
       const L = await loadLeaflet();
 
-      if (
-        $("home").hidden ||
-        $("environment-section").hidden
-      ) return;
-
-      map = L.map("aw-live-map", {
+      map = L.map("aw18-map", {
 
         scrollWheelZoom: false,
         touchZoom: true,
@@ -1176,67 +959,43 @@
         PARK.zoom
       );
 
-      tiles = L.tileLayer(
+      baseLayer = addBaseMap(map);
 
-        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      let tileReceived = false;
 
-        {
-          maxZoom: 20,
-          maxNativeZoom: 19,
+      baseLayer.on("tileload", () => {
 
-          attribution:
-
-            '&copy; <a href="https://www.openstreetmap.org/copyright">' +
-            'OpenStreetMap contributors</a>'
-        }
-      );
-
-      let receivedTile = false;
-
-      tiles.on("tileload", () => {
-
-        receivedTile = true;
+        tileReceived = true;
       });
 
-      tiles.on("tileerror", () => {
+      baseLayer.on("tileerror", () => {
 
-        if (!receivedTile) {
+        if (!tileReceived) {
 
-          $("aw-map-status").textContent =
+          $("aw18-map-status").textContent =
 
-            "Base map tiles unavailable. " +
-            "Check your connection.";
+            "Map tiles unavailable. " +
 
-          $("aw-retry").hidden = false;
+            "Check your internet connection.";
+
+          $("aw18-retry").hidden =
+            false;
         }
       });
 
-      tiles.addTo(map);
-
-      pathsLayer =
+      pathLayer =
         L.layerGroup().addTo(map);
 
-      routesLayer =
+      routeLayer =
         L.layerGroup().addTo(map);
 
-      editingLayer =
-        L.layerGroup().addTo(map);
+      L.control.scale({
 
-      map.on("click", event => {
+        imperial: false,
 
-        if (editingRoute) {
+        position: "bottomleft"
 
-          addEditingPoint(
-            event.latlng
-          );
-        }
-      });
-
-      renderRoutes();
-
-      await loadWalkingPaths();
-
-      syncGPS();
+      }).addTo(map);
 
       requestAnimationFrame(() => {
 
@@ -1245,62 +1004,67 @@
         });
       });
 
+      await loadPaths();
+
+      renderGPS();
+
     } catch (error) {
 
       console.warn(error);
 
-      if (map) {
+      map?.remove();
 
-        map.remove();
-        map = null;
-        tiles = null;
-        pathsLayer = null;
-        routesLayer = null;
-        editingLayer = null;
-        gpsMarker = null;
-        gpsCircle = null;
-      }
+      map = null;
 
-      $("aw-map-status").textContent =
+      $("aw18-map-status").textContent =
 
         "Map could not be loaded. " +
-        "Check the internet connection.";
 
-      $("aw-retry").hidden = false;
+        "Check your internet connection.";
+
+      $("aw18-retry").hidden = false;
 
     } finally {
 
-      mapLoading = false;
+      loading = false;
     }
   }
 
-  /* =============================
-     Actual mapped walking paths
-  ============================= */
+  /* ==============================
+     Actual OSM walking paths
+  ============================== */
 
-  async function loadWalkingPaths() {
+  async function loadPaths() {
 
-    if (
-      pathsLoading ||
-      !pathsLayer
-    ) return;
+    if (!pathLayer) return;
 
     if (
-      Date.now() - lastPathRequest < 30000
-    ) return;
+      Date.now() - lastPathRequest <
+      30000
+    ) {
 
-    pathsLoading = true;
+      $("aw18-map-status").textContent =
+
+        "Please wait before reloading paths.";
+
+      return;
+    }
+
     lastPathRequest = Date.now();
 
-    $("aw-map-status").textContent =
+    $("aw18-map-status").textContent =
       "Loading walking paths...";
 
     const query = `
+
       [out:json][timeout:20];
 
       way["highway"~
-        "^(footway|path|pedestrian|steps|track|cycleway|living_street)$"]
-        (around:${PARK.radius},${PARK.lat},${PARK.lon});
+        "^(footway|path|pedestrian|steps|track)$"]
+
+        (around:${PARK.radius},
+         ${PARK.lat},
+         ${PARK.lon});
 
       out geom;
     `;
@@ -1308,25 +1072,25 @@
     try {
 
       const elements =
-        await overpass(query);
+        await queryOSM(query);
 
       osmPaths = [];
 
-      pathsLayer.clearLayers();
+      pathLayer.clearLayers();
 
       for (const element of elements) {
 
-        const tags = element.tags || {};
+        const tags =
+          element.tags || {};
 
         if (
-          ["private", "no"].includes(tags.foot) ||
-          ["private", "no"].includes(tags.access)
-        ) continue;
+          ["no", "private"].includes(
+            tags.access
+          ) ||
 
-        if (
-          tags.highway === "cycleway" &&
-          !["yes", "designated", "permissive"]
-            .includes(tags.foot)
+          ["no", "private"].includes(
+            tags.foot
+          )
         ) continue;
 
         if (
@@ -1335,321 +1099,199 @@
         ) continue;
 
         const points =
+
           element.geometry.map(p => [
+
             p.lat,
             p.lon
           ]);
 
         if (!points.every(p =>
+
           p.every(Number.isFinite)
+
         )) continue;
 
-        osmPaths.push({
-          points,
-          stairs: tags.highway === "steps"
-        });
+        const path = {
 
-        L.polyline(points, {
+          id: element.id,
+
+          points,
+
+          length: lengthOf(points),
+
+          tags
+        };
+
+        osmPaths.push(path);
+      }
+
+      /*
+       * White line casing ensures
+       * paths remain visible.
+       */
+
+      osmPaths.forEach(path => {
+
+        L.polyline(path.points, {
 
           color: "#FFFFFF",
-          weight: 6,
+
+          weight: 7,
+
+          opacity: 0.98,
+
+          interactive: false,
+
+          lineJoin: "round",
+
+          lineCap: "round"
+
+        }).addTo(pathLayer);
+      });
+
+      osmPaths.forEach(path => {
+
+        const steps =
+          path.tags.highway === "steps";
+
+        L.polyline(path.points, {
+
+          color: steps
+            ? "#A07845"
+            : COLORS.path,
+
+          weight: 3.5,
+
           opacity: 0.95,
-          interactive: false
 
-        }).addTo(pathsLayer);
+          dashArray: steps
+            ? "4 6"
+            : undefined,
 
-        L.polyline(points, {
+          interactive: false,
 
-          color:
-            tags.highway === "steps"
-              ? "#A07845"
-              : "#859A82",
+          lineJoin: "round",
 
-          weight: 3,
+          lineCap: "round"
 
-          dashArray:
-            tags.highway === "steps"
-              ? "4 6"
-              : undefined,
+        }).addTo(pathLayer);
+      });
 
-          opacity: 0.9,
-          interactive: false
-
-        }).addTo(pathsLayer);
-      }
+      generateDemoRoutes();
 
       renderRoutes();
 
-      $("aw-map-status").textContent =
+      $("aw18-map-status").textContent =
 
         osmPaths.length
 
-          ? osmPaths.length +
-            " mapped path features. " +
-            "Accessibility is unverified."
+          ? "Walking paths shown from OpenStreetMap."
 
-          : "No mapped paths returned. " +
-            "Use the base map for route setup.";
+          : "No mapped walking paths were returned.";
 
-      $("aw-retry").hidden =
+      $("aw18-retry").hidden =
         osmPaths.length > 0;
+
+      if (
+        !$("recommendation").hidden
+      ) {
+
+        showRecommendation();
+      }
 
     } catch (error) {
 
-      $("aw-map-status").textContent =
+      console.warn(error);
+
+      $("aw18-map-status").textContent =
 
         "Walking path data unavailable. " +
-        "The base map can still be used.";
 
-      $("aw-retry").hidden = false;
+        "The base map can still be viewed.";
 
-    } finally {
-
-      pathsLoading = false;
+      $("aw18-retry").hidden = false;
     }
   }
 
-  /* =============================
-     Route display
-  ============================= */
+  /* ==============================
+     Demonstration route construction
 
-  function renderRouteList() {
+     Uses connected OSM segments.
+     Does not draw fictional shortcuts.
 
-    const list = $("aw-route-list");
+     Not the three verified field tracks.
+  ============================== */
 
-    list.replaceChildren();
+  function generateDemoRoutes() {
 
-    for (const id of ["A", "B", "C"]) {
+    routes = [];
 
-      const route = ROUTES[id];
-      const points = routeData[id];
+    const graph = new Map();
 
-      const row =
-        document.createElement("div");
+    const nodeKey = point =>
 
-      row.className =
-        "aw-route-row";
+      point[0].toFixed(7) + "," +
 
-      const swatch =
-        document.createElement("span");
+      point[1].toFixed(7);
 
-      swatch.className =
-        "aw-route-color";
+    function addEdge(a, b, tags) {
 
-      swatch.style.background =
-        route.color;
+      const from = nodeKey(a);
+      const to = nodeKey(b);
 
-      const copy =
-        document.createElement("div");
+      const meters = distance(a, b);
 
-      copy.className =
-        "aw-route-copy";
+      if (
+        from === to ||
+        meters <= 0
+      ) return;
 
-      const name =
-        document.createElement("strong");
+      if (!graph.has(from)) {
 
-      name.textContent =
-        route.name;
+        graph.set(from, {
 
-      const desc =
-        document.createElement("small");
+          point: a,
 
-      desc.textContent =
-        route.description;
+          edges: []
+        });
+      }
 
-      copy.append(name, desc);
+      if (!graph.has(to)) {
 
-      const length =
-        document.createElement("span");
+        graph.set(to, {
 
-      length.className =
-        "aw-route-distance";
+          point: b,
 
-      length.textContent =
+          edges: []
+        });
+      }
 
-        points.length >= 2
+      graph.get(from).edges.push({
 
-          ? Math.round(
-              routeLength(points)
-            ) + " m"
+        to,
 
-          : "Not mapped";
+        meters,
 
-      row.append(
-        swatch,
-        copy,
-        length
-      );
+        tags
+      });
 
-      list.appendChild(row);
-    }
-  }
+      graph.get(to).edges.push({
 
-  function renderRoutes() {
+        to: from,
 
-    renderRouteList();
+        meters,
 
-    if (!routesLayer) return;
-
-    routesLayer.clearLayers();
-
-    for (const id of ["A", "B", "C"]) {
-
-      if (editingRoute === id) continue;
-
-      const points =
-        routeData[id];
-
-      if (points.length < 2) continue;
-
-      const active =
-
-        selectedRoute === "all" ||
-        selectedRoute === id;
-
-      const weight =
-
-        selectedRoute === id
-          ? 9
-          : 6;
-
-      L.polyline(points, {
-
-        color: "#FFFFFF",
-
-        weight: weight + 4,
-
-        opacity: active ? 1 : 0.35,
-
-        interactive: false,
-
-        lineCap: "round",
-        lineJoin: "round"
-
-      }).addTo(routesLayer);
-
-      L.polyline(points, {
-
-        color: ROUTES[id].color,
-
-        weight,
-
-        opacity: active ? 1 : 0.28,
-
-        lineCap: "round",
-        lineJoin: "round"
-
-      })
-
-      .addTo(routesLayer)
-
-      .bindPopup(
-
-        ROUTES[id].name + "<br>" +
-
-        ROUTES[id].description +
-
-        "<br>Manually mapped field route"
-      );
-
-      L.circleMarker(points[0], {
-
-        radius: 6,
-
-        color: ROUTES[id].color,
-
-        weight: 3,
-
-        fillColor: "#FFFFFF",
-        fillOpacity: 1,
-
-        opacity: active ? 1 : 0.3
-
-      }).addTo(routesLayer);
-
-      L.circleMarker(
-        points[points.length - 1],
-
-        {
-
-          radius: 6,
-
-          color: "#FFFFFF",
-
-          weight: 2,
-
-          fillColor: ROUTES[id].color,
-
-          fillOpacity: active ? 1 : 0.3
-
-        }
-
-      ).addTo(routesLayer);
+        tags
+      });
     }
 
-    syncGPS();
-  }
+    /*
+     * Build a graph from actual
+     * mapped path geometry.
+     */
 
-  function selectRoute(id) {
-
-    selectedRoute = id;
-
-    document.querySelectorAll(
-      "[data-route]"
-    ).forEach(button => {
-
-      button.setAttribute(
-
-        "aria-pressed",
-
-        String(
-          button.dataset.route === id
-        )
-      );
-    });
-
-    renderRoutes();
-
-    if (
-      map &&
-      id !== "all" &&
-      routeData[id].length >= 2
-    ) {
-
-      map.fitBounds(
-
-        L.latLngBounds(routeData[id]),
-
-        {
-          padding: [35, 35],
-          maxZoom: 19
-        }
-      );
-    }
-  }
-
-  /* =============================
-     Snap points to mapped paths
-  ============================= */
-
-  function snapToPath(latlng) {
-
-    if (
-      !map ||
-      !osmPaths.length ||
-      !$("aw-snap").checked
-    ) {
-
-      return [latlng.lat, latlng.lng];
-    }
-
-    const target =
-      map.latLngToLayerPoint(latlng);
-
-    let best = null;
-    let bestDistance = 14;
-
-    for (const path of osmPaths) {
+    osmPaths.forEach(path => {
 
       for (
         let i = 1;
@@ -1657,375 +1299,947 @@
         i++
       ) {
 
-        const a =
-          map.latLngToLayerPoint(
-            path.points[i - 1]
-          );
+        addEdge(
 
-        const b =
-          map.latLngToLayerPoint(
-            path.points[i]
-          );
+          path.points[i - 1],
 
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
+          path.points[i],
 
-        const denominator =
-          dx * dx + dy * dy;
-
-        if (!denominator) continue;
-
-        const t = Math.max(
-
-          0,
-
-          Math.min(
-
-            1,
-
-            (
-              (target.x - a.x) * dx +
-              (target.y - a.y) * dy
-            ) / denominator
-          )
+          path.tags
         );
+      }
+    });
 
-        const x = a.x + t * dx;
-        const y = a.y + t * dy;
+    if (graph.size < 2) {
 
-        const d =
-          Math.hypot(
-            target.x - x,
-            target.y - y
+      return;
+    }
+
+    const center = [
+
+      PARK.lat,
+
+      PARK.lon
+    ];
+
+    /*
+     * Choose a nearby connected
+     * demonstration start point.
+     */
+
+    const nodeList =
+
+      [...graph.entries()];
+
+    nodeList.sort((a, b) =>
+
+      distance(a[1].point, center) -
+
+      distance(b[1].point, center)
+    );
+
+    const start = nodeList[0][0];
+
+    /*
+     * Dijkstra shortest path tree.
+     */
+
+    const costs =
+      new Map([[start, 0]]);
+
+    const previous = new Map();
+
+    const visited = new Set();
+
+    while (true) {
+
+      let current = null;
+
+      let minimum = Infinity;
+
+      for (const [key, cost] of costs) {
+
+        if (
+          !visited.has(key) &&
+          cost < minimum
+        ) {
+
+          minimum = cost;
+          current = key;
+        }
+      }
+
+      if (current === null) break;
+
+      visited.add(current);
+
+      for (
+        const edge of
+        graph.get(current).edges
+      ) {
+
+        const candidate =
+
+          minimum + edge.meters;
+
+        if (
+
+          candidate <
+
+          (costs.get(edge.to) ??
+           Infinity)
+        ) {
+
+          costs.set(
+
+            edge.to,
+
+            candidate
           );
 
-        if (d < bestDistance) {
+          previous.set(
 
-          bestDistance = d;
+            edge.to,
 
-          best = L.point(x, y);
+            {
+
+              from: current,
+
+              tags: edge.tags
+            }
+          );
         }
       }
     }
 
-    if (!best) {
+    const destinations =
 
-      return [latlng.lat, latlng.lng];
-    }
+      [...costs.entries()]
 
-    const point =
-      map.layerPointToLatLng(best);
+        .filter(([key, meters]) =>
 
-    return [point.lat, point.lng];
-  }
+          key !== start &&
 
-  /* =============================
-     Route editing
-  ============================= */
+          meters >= 70 &&
 
-  function startEditing(reset) {
+          meters <= 900 &&
 
-    if (!map) {
+          distance(
 
-      $("aw-editor-message").textContent =
-        "Load the map first.";
+            graph.get(key).point,
 
-      return;
-    }
+            center
 
-    editingRoute =
-      $("aw-edit-route").value;
+          ) <= PARK.radius
+        )
 
-    editingPoints = reset
+        .sort((a, b) => a[1] - b[1]);
 
-      ? []
-
-      : routeData[editingRoute]
-          .map(p => [...p]);
-
-    $("aw-edit-controls").hidden =
-      false;
-
-    $("aw-edit-route").disabled = true;
-
-    $("aw-edit-start").disabled = true;
-
-    $("aw-edit-new").disabled = true;
-
-    renderRoutes();
-    renderEditing();
-
-    $("aw-live-map").scrollIntoView({
-
-      behavior: "auto",
-      block: "center"
-    });
-  }
-
-  function addEditingPoint(latlng) {
-
-    const point =
-      snapToPath(latlng);
-
-    if (!validPoint(point)) {
-
-      $("aw-edit-status").textContent =
-
-        "Select a point near Yurim Park.";
+    if (!destinations.length) {
 
       return;
     }
 
-    if (editingPoints.length >= 3000) {
+    const targetDistances = [
+      150,
+      280,
+      430
+    ];
 
-      return;
-    }
+    const used = new Set();
 
-    editingPoints.push(point);
+    ROUTE_TYPES.forEach((type, index) => {
 
-    renderEditing();
-  }
+      const candidates =
 
-  function renderEditing() {
+        destinations.filter(
 
-    if (!editingLayer) return;
+          ([key]) => !used.has(key)
+        );
 
-    editingLayer.clearLayers();
+      if (!candidates.length) return;
 
-    if (!editingRoute) return;
+      candidates.sort((a, b) =>
 
-    const color =
-      ROUTES[editingRoute].color;
+        Math.abs(
+          a[1] - targetDistances[index]
+        ) -
 
-    if (editingPoints.length >= 2) {
-
-      L.polyline(editingPoints, {
-
-        color: "#FFFFFF",
-
-        weight: 10,
-
-        interactive: false
-
-      }).addTo(editingLayer);
-
-      L.polyline(editingPoints, {
-
-        color,
-
-        weight: 6,
-
-        interactive: false
-
-      }).addTo(editingLayer);
-    }
-
-    editingPoints.forEach(point => {
-
-      L.circleMarker(point, {
-
-        radius: 4,
-
-        color,
-
-        weight: 2,
-
-        fillColor: "#FFFFFF",
-        fillOpacity: 1,
-
-        interactive: false
-
-      }).addTo(editingLayer);
-    });
-
-    $("aw-edit-status").textContent =
-
-      "Editing Route " + editingRoute +
-
-      " · " + editingPoints.length +
-
-      " points · " +
-
-      Math.round(
-        routeLength(editingPoints)
-      ) + " m";
-
-    $("aw-save").disabled =
-      editingPoints.length < 2;
-
-    $("aw-undo").disabled =
-      editingPoints.length === 0;
-  }
-
-  function finishEditing(save) {
-
-    if (!editingRoute) return;
-
-    if (save) {
-
-      if (editingPoints.length < 2) {
-
-        return;
-      }
-
-      routeData[editingRoute] =
-
-        editingPoints.map(p => [
-
-          Number(p[0].toFixed(7)),
-          Number(p[1].toFixed(7))
-        ]);
-
-      const stored = saveRoutes();
-
-      $("aw-editor-message").textContent =
-
-        stored
-
-          ? "Route saved on this device."
-
-          : "Route saved for this session. " +
-            "Export it before closing.";
-    }
-
-    editingRoute = null;
-
-    editingPoints = [];
-
-    editingLayer?.clearLayers();
-
-    $("aw-edit-controls").hidden = true;
-
-    $("aw-edit-route").disabled = false;
-
-    $("aw-edit-start").disabled = false;
-
-    $("aw-edit-new").disabled = false;
-
-    renderRoutes();
-  }
-
-  /* =============================
-     Export / Import
-  ============================= */
-
-  function exportRoutes() {
-
-    const data = {
-
-      park: "Yurim Cultural Park",
-
-      coordinateOrder: "latitude, longitude",
-
-      source:
-        "Manually mapped field-surveyed routes",
-
-      routes: routeData
-
-    };
-
-    $("aw-json").value =
-
-      JSON.stringify(data, null, 2);
-
-    $("aw-json").hidden = false;
-
-    $("aw-download").hidden = false;
-
-    $("aw-apply-json").hidden = true;
-
-    $("aw-editor-message").textContent =
-
-      "Copy or download this JSON and " +
-      "publish it as routes.json.";
-  }
-
-  function downloadRoutes() {
-
-    exportRoutes();
-
-    const blob = new Blob(
-
-      [$("aw-json").value],
-
-      { type: "application/json" }
-    );
-
-    const url =
-      URL.createObjectURL(blob);
-
-    const link =
-      document.createElement("a");
-
-    link.href = url;
-
-    link.download = "routes.json";
-
-    document.body.appendChild(link);
-
-    link.click();
-
-    link.remove();
-
-    setTimeout(
-      () => URL.revokeObjectURL(url),
-      1000
-    );
-  }
-
-  function importRoutes() {
-
-    if (editingRoute) {
-
-      $("aw-editor-message").textContent =
-        "Finish or cancel route editing first.";
-
-      return;
-    }
-
-    try {
-
-      routeData = validateRoutes(
-
-        JSON.parse(
-          $("aw-json").value
+        Math.abs(
+          b[1] - targetDistances[index]
         )
       );
 
-      saveRoutes();
+      const [goal] = candidates[0];
 
-      renderRoutes();
+      used.add(goal);
 
-      $("aw-editor-message").textContent =
-        "Route data imported.";
+      const points = [];
 
-    } catch (error) {
+      let cursor = goal;
 
-      $("aw-editor-message").textContent =
-        "Invalid JSON or route coordinates.";
+      let steps = false;
+      let allStairsKnownAbsent = true;
+
+      while (cursor) {
+
+        points.push(
+          graph.get(cursor).point
+        );
+
+        if (cursor === start) break;
+
+        const step =
+          previous.get(cursor);
+
+        if (!step) break;
+
+        if (
+          step.tags.highway === "steps"
+        ) {
+
+          steps = true;
+        }
+
+        /*
+         * Missing stair information
+         * does not mean stair-free.
+         */
+
+        if (
+          step.tags.highway === "steps" ||
+
+          step.tags.steps !== "no"
+        ) {
+
+          allStairsKnownAbsent = false;
+        }
+
+        cursor = step.from;
+      }
+
+      points.reverse();
+
+      if (points.length < 2) return;
+
+      routes.push({
+
+        ...type,
+
+        points,
+
+        distance: lengthOf(points),
+
+        steps: steps
+          ? true
+          : allStairsKnownAbsent
+            ? false
+            : null,
+
+        /*
+         * Demo preference scores,
+         * not field measurements.
+         */
+
+        demo: {
+
+          lowSlope:
+            [0.75, 0.55, 0.85][index],
+
+          shade:
+            [0.35, 0.65, 0.95][index],
+
+          restStops:
+            [0.40, 0.90, 0.70][index],
+
+          widerPaths:
+            [0.90, 0.75, 0.50][index]
+        }
+      });
+    });
+  }
+
+  /* ==============================
+     Map route styling
+  ============================== */
+
+  function drawRoute(layer, route, active) {
+
+    const width =
+      active ? 8 : 5;
+
+    L.polyline(route.points, {
+
+      color: "#FFFFFF",
+
+      weight: width + 4,
+
+      opacity: active ? 1 : 0.85,
+
+      interactive: false,
+
+      lineJoin: "round",
+
+      lineCap: "round"
+
+    }).addTo(layer);
+
+    L.polyline(route.points, {
+
+      color: route.color,
+
+      weight: width,
+
+      opacity: active ? 1 : 0.65,
+
+      lineJoin: "round",
+
+      lineCap: "round"
+
+    }).addTo(layer);
+
+    L.circleMarker(
+
+      route.points[0],
+
+      {
+
+        radius: 6,
+
+        color: route.color,
+
+        weight: 3,
+
+        fillColor: "#FFFFFF",
+
+        fillOpacity: 1
+      }
+
+    ).addTo(layer);
+
+    L.circleMarker(
+
+      route.points[
+        route.points.length - 1
+      ],
+
+      {
+
+        radius: 6,
+
+        color: "#FFFFFF",
+
+        weight: 2,
+
+        fillColor: route.color,
+
+        fillOpacity: 1
+      }
+
+    ).addTo(layer)
+
+      .bindTooltip(
+
+        route.name,
+
+        {
+
+          permanent: true,
+
+          direction: "top",
+
+          offset: [0, -8]
+        }
+      );
+  }
+
+  function renderRoutes() {
+
+    if (!routeLayer) return;
+
+    routeLayer.clearLayers();
+
+    routes.forEach(route => {
+
+      if (
+
+        !selectedRoute ||
+
+        selectedRoute === route.id
+
+      ) {
+
+        drawRoute(
+
+          routeLayer,
+
+          route,
+
+          selectedRoute === route.id
+        );
+      }
+    });
+
+    const list =
+      $("aw18-route-list");
+
+    list.replaceChildren();
+
+    for (const route of routes) {
+
+      const row =
+        document.createElement("div");
+
+      row.className =
+        "aw18-route-row";
+
+      const color =
+        document.createElement("span");
+
+      color.className =
+        "aw18-swatch";
+
+      color.style.background =
+        route.color;
+
+      const text =
+        document.createElement("div");
+
+      text.className =
+        "aw18-route-text";
+
+      const name =
+        document.createElement("strong");
+
+      name.textContent =
+        route.name;
+
+      const description =
+        document.createElement("small");
+
+      description.textContent =
+
+        route.description +
+
+        " · Demo course";
+
+      text.append(
+
+        name,
+
+        description
+      );
+
+      const meters =
+        document.createElement("span");
+
+      meters.className =
+        "aw18-distance";
+
+      meters.textContent =
+
+        formatDistance(
+          route.distance
+        );
+
+      row.append(
+
+        color,
+
+        text,
+
+        meters
+      );
+
+      list.appendChild(row);
+    }
+
+    gpsMarker?.bringToFront();
+  }
+
+  /* ==============================
+     Recommendation
+  ============================== */
+
+  function readPreferences() {
+
+    const preferences = {};
+
+    document.querySelectorAll(
+
+      "[data-pref]"
+
+    ).forEach(input => {
+
+      preferences[input.dataset.pref] =
+
+        input.checked;
+    });
+
+    preferences.priority =
+
+      document.querySelector(
+
+        'input[name="priority"]:checked'
+
+      )?.value || "shortest";
+
+    return preferences;
+  }
+
+  function chooseRoute() {
+
+    const prefs =
+      readPreferences();
+
+    /*
+     * Hard requirements are not
+     * treated as fictional facts.
+     */
+
+    let candidates = routes.filter(route => {
+
+      if (
+
+        prefs.noStairs &&
+
+        route.steps !== false
+
+      ) {
+
+        return false;
+      }
+
+      /*
+       * No verified surface data.
+       */
+
+      if (prefs.avoidUneven) {
+
+        return false;
+      }
+
+      return true;
+    });
+
+    if (!candidates.length) {
+
+      return null;
+    }
+
+    const maximum = Math.max(
+
+      1,
+
+      ...candidates.map(
+
+        route => route.distance
+      )
+    );
+
+    const score = route => {
+
+      let cost =
+
+        route.distance / maximum;
+
+      if (
+        prefs.priority === "comfort"
+      ) {
+
+        cost *= 0.45;
+      }
+
+      [
+
+        "lowSlope",
+
+        "shade",
+
+        "restStops",
+
+        "widerPaths"
+
+      ].forEach(key => {
+
+        if (prefs[key]) {
+
+          cost +=
+
+            (1 - route.demo[key]) * 1.6;
+        }
+      });
+
+      return cost;
+    };
+
+    candidates.sort(
+
+      (a, b) => score(a) - score(b)
+    );
+
+    return candidates[0];
+  }
+
+  function showRecommendation() {
+
+    const screen =
+      $("recommendation");
+
+    if (!screen) return;
+
+    const container =
+      screen.querySelector(
+        ".map-placeholder"
+      );
+
+    if (!container) return;
+
+    recommendation = chooseRoute();
+
+    if (resultMap) {
+
+      resultMap.remove();
+
+      resultMap = null;
+    }
+
+    container.replaceChildren();
+
+    container.style.display =
+      "block";
+
+    container.style.padding =
+      "0";
+
+    container.style.border =
+      "0";
+
+    container.style.background =
+      "transparent";
+
+    container.style.textAlign =
+      "left";
+
+    const content =
+      document.createElement("div");
+
+    content.className =
+      "aw18-result";
+
+    if (!recommendation) {
+
+      content.innerHTML = `
+
+        <div class="aw18-result-heading">
+
+          <h2>No verified matching route</h2>
+
+          <p>
+            Required accessibility information
+            is unavailable, or route data has
+            not loaded yet.
+          </p>
+
+        </div>
+
+        <button
+          class="secondary-button"
+          id="aw18-back-preferences">
+
+          Change preferences
+
+        </button>
+
+      `;
+
+      container.appendChild(content);
+
+      $("aw18-back-preferences")
+        .onclick = () => {
+
+          document.querySelector(
+
+            '[data-tab="preferences"]'
+
+          )?.click();
+        };
+
+      const notice =
+        screen.querySelector(".notice p");
+
+      if (notice) {
+
+        notice.textContent =
+
+          "No confirmed route satisfies " +
+
+          "the selected required conditions.";
+      }
+
+      updateNavigationButton(false);
+
+      return;
+    }
+
+    const route = recommendation;
+
+    const minutes = Math.max(
+
+      1,
+
+      Math.ceil(route.distance / 55)
+    );
+
+    content.innerHTML = `
+
+      <div class="aw18-result-heading">
+
+        <h2>${route.name}</h2>
+
+        <p>
+          ${route.description} · Demo recommendation
+        </p>
+
+      </div>
+
+      <div class="aw18-map-frame">
+
+        <div id="aw18-result-map"
+             aria-label="Recommended walking course">
+        </div>
+
+      </div>
+
+      <div class="aw18-result-stats">
+
+        <div>
+          <small>Distance</small>
+
+          <strong>
+            ${formatDistance(route.distance)}
+          </strong>
+        </div>
+
+        <div>
+          <small>Estimated time</small>
+
+          <strong>${minutes} min</strong>
+        </div>
+
+      </div>
+
+      <p class="aw18-note">
+
+        The path follows public map geometry.
+        Comfort preferences use demonstration
+        scores rather than measured route
+        conditions.
+
+      </p>
+
+    `;
+
+    container.appendChild(content);
+
+    $("route-start").textContent =
+      "Yurim Park";
+
+    $("route-destination").textContent =
+      route.name;
+
+    initializeResultMap(route);
+
+    /*
+     * Keep real navigation disabled.
+     * Enable a clearly marked preview.
+     */
+
+    updateNavigationButton(true);
+
+    const notice =
+      screen.querySelector(".notice p");
+
+    if (notice) {
+
+      notice.textContent =
+
+        "This is a demonstration recommendation. " +
+
+        "Route accessibility, slope and shade " +
+
+        "have not been verified.";
+    }
+
+    const stats =
+      screen.querySelector(".route-stats");
+
+    if (stats) {
+
+      stats.hidden = true;
     }
   }
 
-  /* =============================
+  async function initializeResultMap(route) {
+
+    try {
+
+      await loadLeaflet();
+
+      if (
+
+        !$("aw18-result-map") ||
+
+        $("recommendation").hidden
+
+      ) return;
+
+      if (resultMap) {
+
+        resultMap.remove();
+      }
+
+      resultMap = L.map(
+
+        "aw18-result-map",
+
+        {
+
+          scrollWheelZoom: false,
+
+          touchZoom: true,
+
+          maxZoom: 20
+        }
+      );
+
+      resultMap.setView(
+
+        [PARK.lat, PARK.lon],
+
+        18
+      );
+
+      resultBaseLayer =
+        addBaseMap(resultMap);
+
+      resultLayer =
+        L.layerGroup().addTo(resultMap);
+
+      /*
+       * Surrounding walking paths.
+       */
+
+      osmPaths.forEach(path => {
+
+        L.polyline(path.points, {
+
+          color: "#849180",
+
+          weight: 3,
+
+          opacity: 0.75,
+
+          interactive: false
+
+        }).addTo(resultLayer);
+      });
+
+      drawRoute(
+
+        resultLayer,
+
+        route,
+
+        true
+      );
+
+      resultMap.fitBounds(
+
+        L.latLngBounds(route.points),
+
+        {
+
+          padding: [35, 35],
+
+          maxZoom: 19
+        }
+      );
+
+      requestAnimationFrame(() => {
+
+        resultMap?.invalidateSize();
+      });
+
+    } catch (error) {
+
+      console.warn(error);
+    }
+  }
+
+  function updateNavigationButton(enabled) {
+
+    const screen =
+      $("recommendation");
+
+    const buttons =
+      screen.querySelectorAll(
+
+        "button.primary-button"
+
+      );
+
+    const button = buttons[0];
+
+    if (!button) return;
+
+    button.disabled = !enabled;
+
+    button.textContent =
+
+      enabled
+
+        ? "Preview Navigation"
+
+        : "Navigation unavailable";
+
+    button.onclick = enabled
+
+      ? () => {
+
+          document.querySelector(
+
+            '[data-go="navigation"]'
+
+          )?.click();
+        }
+
+      : null;
+  }
+
+  /* ==============================
      GPS
-  ============================= */
+  ============================== */
 
   function clearGPS() {
 
     gpsMarker?.remove();
+
     gpsCircle?.remove();
 
     gpsMarker = null;
+
     gpsCircle = null;
   }
 
-  function stopLocation(message) {
+  function stopGPS(message) {
 
-    requestId++;
+    locationToken++;
 
     if (watchId !== null) {
 
       navigator.geolocation.clearWatch(
+
         watchId
       );
 
@@ -2034,64 +2248,49 @@
 
     position = null;
 
+    centerOnNextLocation = false;
+
     clearGPS();
 
-    [
+    $("aw18-gps-stop").hidden = true;
 
-      "env-latitude",
-      "env-longitude",
-      "env-accuracy",
-      "env-gps-time"
+    $("aw18-gps-once").disabled = false;
 
-    ].forEach(id => {
+    $("aw18-gps-live").disabled = false;
 
-      $(id).textContent = "—";
-    });
-
-    $("aw-gps-state").textContent =
-      "Not enabled";
-
-    $("aw-gps-once").disabled = false;
-
-    $("aw-gps-live").disabled = false;
-
-    $("aw-gps-stop").hidden = true;
-
-    $("env-gps-message").textContent =
+    $("aw18-gps-status").textContent =
 
       message || "Location access stopped.";
   }
 
-  function syncGPS() {
+  function renderGPS() {
 
-    if (!map || !position) {
+    if (!map || !position) return;
 
-      clearGPS();
-      return;
-    }
+    const point = [
+
+      position.lat,
+
+      position.lon
+    ];
 
     const stale =
 
       Date.now() - position.timestamp >
+
       30000;
 
-    const color =
+    const color = stale
 
-      stale
-        ? "#8794A3"
-        : "#387ECF";
+      ? "#8794A3"
 
-    const coords = [
-
-      position.lat,
-      position.lon
-    ];
+      : COLORS.blue;
 
     if (!gpsMarker) {
 
       gpsMarker = L.circleMarker(
 
-        coords,
+        point,
 
         {
 
@@ -2099,7 +2298,7 @@
 
           color: "#FFFFFF",
 
-          weight: 2,
+          weight: 3,
 
           fillColor: color,
 
@@ -2111,7 +2310,7 @@
 
     } else {
 
-      gpsMarker.setLatLng(coords);
+      gpsMarker.setLatLng(point);
 
       gpsMarker.setStyle({
 
@@ -2123,7 +2322,7 @@
 
       gpsCircle = L.circle(
 
-        coords,
+        point,
 
         {
 
@@ -2131,11 +2330,11 @@
 
           color,
 
+          weight: 1,
+
           fillColor: color,
 
           fillOpacity: 0.12,
-
-          weight: 1,
 
           interactive: false
 
@@ -2145,73 +2344,93 @@
 
     } else {
 
-      gpsCircle.setLatLng(coords);
+      gpsCircle.setLatLng(point);
 
       gpsCircle.setRadius(
+
         position.accuracy
       );
-
-      gpsCircle.setStyle({
-
-        color,
-
-        fillColor: color
-      });
     }
 
     gpsMarker.bringToFront();
 
     if (stale) {
 
-      $("env-gps-message").textContent =
+      $("aw18-gps-status").textContent =
 
-        "Last known location. " +
-        "Update your position.";
+        "Last known location. Please refresh.";
+    }
+
+    if (
+      centerOnNextLocation &&
+      !stale
+    ) {
+
+      map.setView(point, 18);
+
+      centerOnNextLocation = false;
     }
   }
 
-  function requestLocation(live) {
+  function requestGPS(live, center) {
 
     if (
-      !window.isSecureContext ||
-      !navigator.geolocation
+
+      !navigator.geolocation ||
+
+      !window.isSecureContext
+
     ) {
 
-      $("env-gps-message").textContent =
+      $("aw18-gps-status").textContent =
 
-        "Location requires HTTPS " +
-        "and a supported browser.";
+        "Location requires HTTPS and " +
+
+        "a supported browser.";
 
       return;
     }
 
-    stopLocation();
+    stopGPS();
 
-    const token = requestId;
+    const token = locationToken;
 
-    $("aw-gps-state").textContent =
-      "Requesting";
+    centerOnNextLocation =
+      Boolean(center);
 
-    $("aw-gps-once").disabled = true;
+    $("aw18-gps-stop").hidden = false;
 
-    $("aw-gps-live").disabled = true;
+    $("aw18-gps-once").disabled = true;
 
-    $("aw-gps-stop").hidden = false;
+    $("aw18-gps-live").disabled = true;
 
-    $("env-gps-message").textContent =
-      "Waiting for location permission.";
+    $("aw18-gps-status").textContent =
+
+      "Requesting your location...";
 
     const success = result => {
 
-      if (token !== requestId) return;
+      if (token !== locationToken) {
+
+        return;
+      }
 
       const c = result.coords;
 
       if (
+
         !Number.isFinite(c.latitude) ||
+
         !Number.isFinite(c.longitude) ||
+
         !Number.isFinite(c.accuracy)
-      ) return;
+
+      ) {
+
+        stopGPS("Invalid location.");
+
+        return;
+      }
 
       position = {
 
@@ -2222,53 +2441,37 @@
         accuracy: c.accuracy,
 
         timestamp: result.timestamp
-
       };
 
-      $("env-latitude").textContent =
-        c.latitude.toFixed(6);
+      $("aw18-gps-status").textContent =
 
-      $("env-longitude").textContent =
-        c.longitude.toFixed(6);
+        (live
 
-      $("env-accuracy").textContent =
-        Math.ceil(c.accuracy) + " m";
+          ? "Live tracking · "
 
-      $("env-gps-time").textContent =
+          : "Location received · ") +
 
-        new Date(
-          result.timestamp
-        ).toLocaleTimeString("en-GB");
+        "Accuracy " +
 
-      $("aw-gps-state").textContent =
+        Math.ceil(c.accuracy) +
 
-        live
-          ? "Tracking"
-          : "Location received";
-
-      $("env-gps-message").textContent =
-
-        c.accuracy > 50
-
-          ? "Low location accuracy."
-
-          : "Location received.";
+        " m";
 
       if (!live) {
 
-        $("aw-gps-once").disabled =
+        $("aw18-gps-once").disabled =
           false;
 
-        $("aw-gps-live").disabled =
+        $("aw18-gps-live").disabled =
           false;
       }
 
-      syncGPS();
+      renderGPS();
     };
 
     const failure = error => {
 
-      if (token !== requestId) return;
+      if (token !== locationToken) return;
 
       const messages = {
 
@@ -2279,11 +2482,11 @@
         3: "Location request timed out."
       };
 
-      stopLocation(
+      stopGPS(
 
         messages[error.code] ||
 
-        "Location could not be received."
+        "Location unavailable."
       );
     };
 
@@ -2301,10 +2504,13 @@
       if (live) {
 
         watchId =
+
           navigator.geolocation.watchPosition(
 
             success,
+
             failure,
+
             options
           );
 
@@ -2313,7 +2519,9 @@
         navigator.geolocation.getCurrentPosition(
 
           success,
+
           failure,
+
           options
         );
       }
@@ -2324,17 +2532,17 @@
     }
   }
 
-  /* =============================
-     DEM terrain analysis
-  ============================= */
+  /* ==============================
+     Real DEM
+  ============================== */
 
-  async function fetchTerrain() {
-
-    const spacing = 90;
+  async function getTerrain() {
 
     const points = [];
 
-    const metersPerDegree = 111195;
+    const spacing = 90;
+
+    const factor = 111195;
 
     for (let r = -1; r <= 1; r++) {
 
@@ -2343,13 +2551,19 @@
         points.push([
 
           PARK.lat +
-          r * spacing / metersPerDegree,
+
+          r * spacing / factor,
 
           PARK.lon +
+
           c * spacing /
+
           (
-            metersPerDegree *
+
+            factor *
+
             Math.cos(
+
               PARK.lat * Math.PI / 180
             )
           )
@@ -2357,30 +2571,39 @@
       }
     }
 
-    const params = new URLSearchParams({
+    const params =
+      new URLSearchParams({
 
-      latitude: points.map(
-        p => p[0].toFixed(7)
-      ).join(","),
+        latitude: points.map(
 
-      longitude: points.map(
-        p => p[1].toFixed(7)
-      ).join(",")
-    });
+          p => p[0].toFixed(7)
 
-    const data = await fetchJSON(
+        ).join(","),
+
+        longitude: points.map(
+
+          p => p[1].toFixed(7)
+
+        ).join(",")
+      });
+
+    const result = await fetchJSON(
 
       "https://api.open-meteo.com/v1/elevation?" +
 
       params.toString()
     );
 
-    const e = data.elevation;
+    const e = result.elevation;
 
     if (
+
       !Array.isArray(e) ||
+
       e.length !== 9 ||
+
       !e.every(Number.isFinite)
+
     ) {
 
       throw new Error("Incomplete DEM");
@@ -2388,14 +2611,15 @@
 
     const grades = [];
 
-    function calculate(a, b) {
-
-      const d =
-        distance(points[a], points[b]);
+    function add(a, b) {
 
       grades.push(
 
-        Math.abs(e[a] - e[b]) / d * 100
+        Math.abs(e[a] - e[b]) /
+
+        distance(points[a], points[b]) *
+
+        100
       );
     }
 
@@ -2405,9 +2629,9 @@
 
         const i = r * 3 + c;
 
-        if (r < 2) calculate(i, i + 3);
+        if (r < 2) add(i, i + 3);
 
-        if (c < 2) calculate(i, i + 1);
+        if (c < 2) add(i, i + 1);
       }
     }
 
@@ -2415,29 +2639,27 @@
 
       elevation: e[4],
 
-      min: Math.min(...e),
+      grade: grades.reduce(
 
-      max: Math.max(...e),
+        (sum, g) => sum + g,
 
-      average:
+        0
 
-        grades.reduce(
-          (a, b) => a + b, 0
-        ) / grades.length,
-
-      maximum: Math.max(...grades)
+      ) / grades.length
     };
   }
 
-  /* =============================
-     Mapped vegetation
-  ============================= */
+  /* ==============================
+     Real vegetation data
+  ============================== */
 
-  async function fetchVegetation() {
+  async function getVegetation() {
 
     const area =
 
-      `(around:${PARK.radius},${PARK.lat},${PARK.lon})`;
+      `(around:${PARK.radius},` +
+
+      `${PARK.lat},${PARK.lon})`;
 
     const query = `
 
@@ -2456,181 +2678,28 @@
       );
 
       out tags;
+
     `;
 
-    const data = await overpass(query);
+    const data =
+      await queryOSM(query);
 
-    let trees = 0;
-    let woods = 0;
-
-    data.forEach(element => {
-
-      const tags = element.tags || {};
-
-      if (tags.natural === "tree") {
-
-        trees++;
-
-      } else {
-
-        woods++;
-      }
-    });
-
-    return { trees, woods };
+    return data.length;
   }
-
-  /* =============================
-     Approximate solar position
-  ============================= */
-
-  function renderSun() {
-
-    const now = new Date();
-
-    const year = now.getUTCFullYear();
-
-    const day =
-      (
-        now.getTime() -
-        Date.UTC(year, 0, 1)
-      ) / 86400000;
-
-    const rad = Math.PI / 180;
-
-    const utcHour =
-
-      now.getUTCHours() +
-
-      now.getUTCMinutes() / 60 +
-
-      now.getUTCSeconds() / 3600;
-
-    const gamma =
-
-      2 * Math.PI / 365 *
-
-      (day + (utcHour - 12) / 24);
-
-    const eqTime = 229.18 * (
-
-      0.000075 +
-
-      0.001868 * Math.cos(gamma) -
-
-      0.032077 * Math.sin(gamma) -
-
-      0.014615 * Math.cos(2 * gamma) -
-
-      0.040849 * Math.sin(2 * gamma)
-    );
-
-    const declination =
-
-      0.006918 -
-
-      0.399912 * Math.cos(gamma) +
-
-      0.070257 * Math.sin(gamma) -
-
-      0.006758 * Math.cos(2 * gamma) +
-
-      0.000907 * Math.sin(2 * gamma) -
-
-      0.002697 * Math.cos(3 * gamma) +
-
-      0.00148 * Math.sin(3 * gamma);
-
-    const solarMinutes =
-
-      (
-        (
-          utcHour * 60 +
-          eqTime +
-          4 * PARK.lon
-        ) % 1440 + 1440
-      ) % 1440;
-
-    const hourAngle =
-
-      (solarMinutes / 4 - 180) * rad;
-
-    const lat = PARK.lat * rad;
-
-    const altitude = Math.asin(
-
-      Math.max(-1, Math.min(1,
-
-        Math.sin(lat) *
-
-        Math.sin(declination) +
-
-        Math.cos(lat) *
-
-        Math.cos(declination) *
-
-        Math.cos(hourAngle)
-
-      ))
-
-    ) / rad;
-
-    const azimuth =
-
-      (
-        Math.atan2(
-
-          Math.sin(hourAngle),
-
-          Math.cos(hourAngle) *
-          Math.sin(lat) -
-
-          Math.tan(declination) *
-          Math.cos(lat)
-
-        ) / rad + 180 + 360
-      ) % 360;
-
-    $("aw-sun").textContent =
-
-      altitude.toFixed(1) + "°";
-
-    $("aw-sun-direction").textContent =
-
-      altitude > 0
-
-        ? Math.round(azimuth) + "°"
-
-        : "Below horizon";
-
-    $("aw-shade").textContent =
-
-      altitude <= 0
-
-        ? "Nighttime"
-
-        : vegetation &&
-          vegetation.trees + vegetation.woods > 0
-
-          ? "Possible near vegetation"
-
-          : "Unknown";
-  }
-
-  /* =============================
-     Environment refresh
-  ============================= */
 
   async function loadConditions() {
 
     if (conditionsLoading) return;
 
     if (
-      Date.now() - lastConditionsRequest
-        < 60000
+
+      Date.now() - lastConditionRequest <
+
+      60000
+
     ) {
 
-      $("aw-conditions-status").textContent =
+      $("aw18-condition-status").textContent =
 
         "Please wait before refreshing.";
 
@@ -2638,121 +2707,97 @@
     }
 
     conditionsLoading = true;
-    lastConditionsRequest = Date.now();
 
-    $("aw-conditions-load").disabled = true;
+    lastConditionRequest =
+      Date.now();
 
-    $("aw-conditions-status").textContent =
+    $("aw18-conditions").disabled = true;
+
+    $("aw18-condition-status").textContent =
 
       "Loading environmental data...";
 
     try {
 
-      const [terrain, trees] =
+      const [terrain, plants] =
 
         await Promise.allSettled([
 
-          fetchTerrain(),
+          getTerrain(),
 
-          fetchVegetation()
+          getVegetation()
         ]);
 
       if (terrain.status === "fulfilled") {
 
-        const t = terrain.value;
+        $("aw18-elevation").textContent =
 
-        $("aw-elevation").textContent =
+          terrain.value.elevation.toFixed(1) +
 
-          t.elevation.toFixed(1) + " m";
+          " m";
 
-        $("aw-elevation-range").textContent =
+        $("aw18-grade").textContent =
 
-          t.min.toFixed(1) + "–" +
+          terrain.value.grade.toFixed(1) +
 
-          t.max.toFixed(1) + " m";
-
-        $("aw-slope").textContent =
-
-          t.average.toFixed(1) + "%";
-
-        $("aw-max-slope").textContent =
-
-          t.maximum.toFixed(1) + "%";
+          "% · Estimated";
 
       } else {
 
-        [
+        $("aw18-elevation").textContent =
+          "Unavailable";
 
-          "aw-elevation",
-          "aw-elevation-range",
-          "aw-slope",
-          "aw-max-slope"
-
-        ].forEach(id => {
-
-          $(id).textContent = "Unavailable";
-        });
+        $("aw18-grade").textContent =
+          "Unavailable";
       }
 
-      if (trees.status === "fulfilled") {
+      if (plants.status === "fulfilled") {
 
-        vegetation = trees.value;
+        $("aw18-trees").textContent =
 
-        $("aw-trees").textContent =
-          vegetation.trees;
+          plants.value +
 
-        $("aw-woods").textContent =
-          vegetation.woods;
+          " mapped features";
+
+        $("aw18-shade").textContent =
+
+          plants.value > 0
+
+            ? "Possible near vegetation"
+
+            : "Unknown";
 
       } else {
 
-        vegetation = null;
-
-        $("aw-trees").textContent =
+        $("aw18-trees").textContent =
           "Unknown";
 
-        $("aw-woods").textContent =
+        $("aw18-shade").textContent =
           "Unknown";
       }
 
-      renderSun();
+      $("aw18-condition-status").textContent =
 
-      const loaded =
-
-        [terrain, trees].filter(
-          r => r.status === "fulfilled"
-        ).length;
-
-      $("aw-conditions-status").textContent =
-
-        loaded === 2
-
-          ? "Public environmental estimates loaded."
-
-          : loaded === 1
-
-            ? "Partial environmental data loaded."
-
-            : "Environmental data unavailable.";
+        "Available estimates are shown.";
 
     } finally {
 
       conditionsLoading = false;
 
-      $("aw-conditions-load").disabled = false;
+      $("aw18-conditions").disabled = false;
 
-      $("aw-conditions-load").textContent =
-        "Refresh data";
+      $("aw18-conditions").textContent =
+        "Refresh environmental data";
     }
   }
 
-  /* =============================
+  /* ==============================
      Events
-  ============================= */
+  ============================== */
 
   function bindEvents() {
 
-    $("aw-center-park").onclick = () => {
+    $("aw18-park").onclick = () => {
 
       map?.setView(
 
@@ -2762,122 +2807,48 @@
       );
     };
 
-    $("aw-center-gps").onclick = () => {
-
-      if (!position) {
-
-        requestLocation(false);
-
-        return;
-      }
+    $("aw18-location").onclick = () => {
 
       if (
-        Date.now() - position.timestamp >
-        30000
+
+        position &&
+
+        Date.now() - position.timestamp
+
+          <= 30000
+
       ) {
 
-        $("env-gps-message").textContent =
-          "Update your position first.";
+        map?.setView(
 
-        return;
-      }
+          [position.lat, position.lon],
 
-      map?.setView(
-
-        [position.lat, position.lon],
-
-        18
-      );
-    };
-
-    document.querySelectorAll(
-      "[data-route]"
-    ).forEach(button => {
-
-      button.onclick = () =>
-
-        selectRoute(
-          button.dataset.route
+          18
         );
-    });
-
-    $("aw-show-paths").onchange = event => {
-
-      if (!map || !pathsLayer) return;
-
-      if (event.target.checked) {
-
-        pathsLayer.addTo(map);
 
       } else {
 
-        map.removeLayer(pathsLayer);
+        requestGPS(false, true);
       }
     };
 
-    $("aw-edit-start").onclick = () =>
+    $("aw18-gps-once").onclick = () =>
 
-      startEditing(false);
+      requestGPS(false, true);
 
-    $("aw-edit-new").onclick = () =>
+    $("aw18-gps-live").onclick = () =>
 
-      startEditing(true);
+      requestGPS(true, false);
 
-    $("aw-undo").onclick = () => {
+    $("aw18-gps-stop").onclick = () =>
 
-      editingPoints.pop();
+      stopGPS();
 
-      renderEditing();
-    };
-
-    $("aw-cancel").onclick = () =>
-
-      finishEditing(false);
-
-    $("aw-save").onclick = () =>
-
-      finishEditing(true);
-
-    $("aw-export").onclick =
-
-      exportRoutes;
-
-    $("aw-download").onclick =
-
-      downloadRoutes;
-
-    $("aw-import").onclick = () => {
-
-      $("aw-json").hidden = false;
-
-      $("aw-json").value = "";
-
-      $("aw-apply-json").hidden = false;
-
-      $("aw-download").hidden = true;
-    };
-
-    $("aw-apply-json").onclick =
-
-      importRoutes;
-
-    $("aw-gps-once").onclick = () =>
-
-      requestLocation(false);
-
-    $("aw-gps-live").onclick = () =>
-
-      requestLocation(true);
-
-    $("aw-gps-stop").onclick = () =>
-
-      stopLocation();
-
-    $("aw-conditions-load").onclick =
+    $("aw18-conditions").onclick =
 
       loadConditions;
 
-    $("aw-retry").onclick = () => {
+    $("aw18-retry").onclick = () => {
 
       if (!map) {
 
@@ -2885,9 +2856,9 @@
 
       } else {
 
-        tiles?.redraw();
+        baseLayer?.redraw();
 
-        loadWalkingPaths();
+        loadPaths();
       }
     };
 
@@ -2895,35 +2866,40 @@
 
       () => {
 
-        if (
-          $("home").hidden ||
-          $("environment-section").hidden
-        ) {
+        if ($("home").hidden) {
 
-          stopLocation();
+          stopGPS();
 
-          return;
+        } else {
+
+          initializeMap();
+
+          requestAnimationFrame(() => {
+
+            map?.invalidateSize();
+          });
         }
 
-        initializeMap();
+        if (
 
-        requestAnimationFrame(() => {
+          !$("recommendation").hidden
 
-          map?.invalidateSize({
-            pan: false
-          });
-        });
+        ) {
+
+          showRecommendation();
+        }
       }
     );
 
     [
 
       $("home"),
-      $("environment-section")
 
-    ].forEach(element => {
+      $("recommendation")
 
-      observer.observe(element, {
+    ].forEach(screen => {
+
+      observer.observe(screen, {
 
         attributes: true,
 
@@ -2935,7 +2911,12 @@
 
       "resize",
 
-      () => map?.invalidateSize()
+      () => {
+
+        map?.invalidateSize();
+
+        resultMap?.invalidateSize();
+      }
     );
 
     document.addEventListener(
@@ -2946,11 +2927,9 @@
 
         if (document.hidden) {
 
-          stopLocation();
+          stopGPS();
 
         } else {
-
-          renderSun();
 
           initializeMap();
         }
@@ -2961,15 +2940,15 @@
 
       "pagehide",
 
-      () => stopLocation()
+      () => stopGPS()
     );
   }
 
-  /* =============================
-     Initialize
-  ============================= */
+  /* ==============================
+     Initialization
+  ============================== */
 
-  async function initialize() {
+  function initialize() {
 
     if (!createInterface()) return;
 
@@ -2977,28 +2956,34 @@
 
     bindEvents();
 
-    renderSun();
-
-    await loadRoutes();
-
-    renderRouteList();
-
     initializeMap();
+
+    const version =
+
+      document.querySelector(
+
+        ".menu-about small"
+      );
+
+    if (version) {
+
+      version.textContent =
+
+        "AllWays · v1.8";
+    }
 
     setInterval(() => {
 
       if (!document.hidden) {
 
-        renderSun();
-
-        syncGPS();
+        renderGPS();
       }
 
     }, 15000);
 
     console.info(
 
-      "AllWays v1.7 Yurim module ready."
+      "AllWays v1.8 ready."
     );
   }
 
