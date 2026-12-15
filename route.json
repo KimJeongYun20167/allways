@@ -1,0 +1,11 @@
+
+{
+  "park": "Yurim Cultural Park",
+  "coordinateOrder": "latitude, longitude",
+  "source": "Manually mapped field-surveyed routes",
+  "routes": {
+    "A": [],
+    "B": [],
+    "C": []
+  }
+}
