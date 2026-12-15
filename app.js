@@ -899,7 +899,7 @@ function loadEnvironment() {
     document.createElement("script");
 
   script.src =
-    "./environment.js?v=2.1";
+    "./environment.js?v=2.2";
 
   script.onload = () => {
 
