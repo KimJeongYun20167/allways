@@ -271,76 +271,76 @@
   style.id = "allways-presentation-theme";
   style.textContent = `
     :root {
-      --primary:#075C46 !important; --dark:#182E27 !important;
+      --primary:#006747 !important; --dark:#142C23 !important;
       --sage:#BFD4C5 !important; --light:#E6EFE8 !important;
-      --cream:#F8F7F1 !important; --surface:#FFFFFF !important;
-      --text:#182E27 !important; --muted:#50665B !important;
+      --cream:#FFFFFF !important; --surface:#FFFFFF !important;
+      --text:#142C23 !important; --muted:#50665B !important;
       --border:#D1DDD4 !important;
-      --aw-primary:#075C46 !important; --aw-heading:#182E27 !important;
-      --aw-background:#F8F7F1 !important; --aw-text:#182E27 !important;
+      --aw-primary:#006747 !important; --aw-heading:#142C23 !important;
+      --aw-background:#FFFFFF !important; --aw-text:#142C23 !important;
       --aw-muted:#50665B !important; --aw-border:#D1DDD4 !important;
-      --aw-yellow:#F5D84B;
+      --aw-yellow:#FFDD32;
     }
     body .app-header {
-      background:#075C46 !important; border-bottom:0 !important;
+      background:#006747 !important; border-bottom:0 !important;
       min-height:70px;
     }
     body .app-header .brand {
       color:white !important; font-size:29px; font-weight:800;
     }
     body .app-header .brand-mark {
-      background:#F5D84B!important; color:#075C46!important;
+      background:#FFDD32!important; color:#006747!important;
       width:34px; height:34px; border-radius:7px;
     }
     body .app-header .icon-button {color:white!important;}
-    body .app-header .icon-button:hover {background:#064936!important;}
+    body .app-header .icon-button:hover {background:#005139!important;}
     body .bottom-nav {
-      background:#075C46!important; border:0!important;
+      background:#006747!important; border:0!important;
     }
     body .bottom-nav .nav-item {
       color:#FFFFFF!important; min-height:64px; font-size:16px;
     }
     body .bottom-nav .nav-item span {font-size:16px!important;}
     body .bottom-nav .nav-item.active {
-      color:#F5D84B!important; font-weight:800;
+      color:#FFDD32!important; font-weight:800;
     }
     body .bottom-nav .nav-item.active::before {
-      background:#F5D84B!important; width:42px; height:4px;
+      background:#FFDD32!important; width:42px; height:4px;
     }
     body .screen h1, body .screen .page-heading h1, body #home .hero h1 {
-      color:#075C46!important; font-size:clamp(36px,6.4vw,48px);
+      color:#006747!important; font-size:clamp(36px,6.4vw,48px);
       font-weight:800; letter-spacing:-.045em;
     }
     body .screen .primary-button {
-      background:#F5D84B!important; color:#182E27!important;
-      border:1px solid #C5A62D!important; font-weight:750;
+      background:#FFDD32!important; color:#142C23!important;
+      border:1px solid #B8991D!important; font-weight:750;
       font-size:17px; min-height:54px;
     }
     body .screen .primary-button:not(:disabled):hover {
-      background:#EAC93A!important;
+      background:#F2CA1D!important;
     }
     body #home .field-group .select-wrap:has(#park-select) {
-      background:#FFFFFF!important; border:2px solid #075C46!important;
+      background:#FFFFFF!important; border:2px solid #006747!important;
       padding:0 10px;
     }
     body #home #park-select {
-      color:#075C46!important; font-size:18px!important;
+      color:#006747!important; font-size:18px!important;
       font-weight:750!important; padding-left:8px!important;
     }
-    body .aw3-park-name {font-size:26px!important;font-weight:750!important;color:#075C46!important;}
+    body .aw3-park-name {font-size:26px!important;font-weight:750!important;color:#006747!important;}
     body .aw4-route-option, body .aw31-choice {
       padding:14px 12px!important;
     }
     body .aw4-route-option[aria-pressed="true"] {
-      background:#F5D84B!important; color:#182E27!important;
+      background:#FFDD32!important; color:#142C23!important;
       border-radius:6px; font-weight:800!important;
     }
     body .aw4-route-option[aria-pressed="true"]::before {
-      border-color:#075C46!important;
+      border-color:#006747!important;
     }
-    body .aw4-metrics strong, body .aw3-metric-value {color:#075C46!important;}
+    body .aw4-metrics strong, body .aw3-metric-value {color:#006747!important;font-size:clamp(28px,5.6vw,36px)!important;font-weight:800!important;}
     body .aw4-terrain summary, body .aw3-details summary {
-      color:#075C46!important; font-size:17px!important; font-weight:750!important;
+      color:#006747!important; font-size:17px!important; font-weight:750!important;
     }
     body #aw4-terrain-panel section > p:last-child,
     body #aw22-slope section > p:last-child,
@@ -353,8 +353,8 @@
     }
     body #aw4-terrain-panel section > dl dd,
     body .aw3-details-content section > dl dd {
-      margin:0; text-align:right; font-size:24px; font-weight:750;
-      color:#075C46;
+      margin:0; text-align:right; font-size:28px; font-weight:800;
+      color:#006747;
     }
     body #aw4-terrain-panel svg[aria-label="Estimated elevation profile"],
     body .aw3-details-content svg[aria-label="Estimated elevation profile"] {
@@ -362,21 +362,26 @@
       background:#FFFFFF; border-radius:6px; margin:8px 0 12px;
     }
     body svg[aria-label="Estimated elevation profile"] path {
-      stroke:#075C46; stroke-width:3.5;
+      stroke:#006747; stroke-width:4;
     }
     body svg[aria-label="Estimated elevation profile"] text {
-      fill:#182E27; font-weight:650;
+      fill:#142C23; font-weight:700; font-size:13px;
     }
     body #aw4-picker-map, body #aw4-result-map, body #aw22-map {
       border:1px solid #D1DDD4;
     }
-    body #aw22-gps {color:#075C46!important;}
+    /* Keep the grade colors; increase the selected route stroke and white halo. */
+    body #aw4-result-map .leaflet-overlay-pane path[stroke-width="8"],
+    body #aw22-result .leaflet-overlay-pane path[stroke-width="8"] {stroke-width:10px;}
+    body #aw4-result-map .leaflet-overlay-pane path[stroke-width="12"],
+    body #aw22-result .leaflet-overlay-pane path[stroke-width="12"] {stroke-width:15px;}
+    body #aw22-gps {color:#006747!important;}
     body #preferences .option-row input:checked {
-      accent-color:#075C46;
+      accent-color:#006747;
     }
-    body :focus-visible {outline:3px solid #075C46;outline-offset:3px;}
+    body :focus-visible {outline:3px solid #006747;outline-offset:3px;}
     body .app-header :focus-visible, body .bottom-nav :focus-visible {
-      outline-color:#F5D84B;
+      outline-color:#FFDD32;
     }
 
     /* For parks without path/terrain data, show only an empty preview.
@@ -389,7 +394,7 @@
     body[data-park-preview] .screen > .aw-park-preview {
       display:block!important; margin:0 0 28px;
     }
-    .aw-park-preview h2 {color:#075C46;font-size:26px!important;margin-bottom:12px;}
+    .aw-park-preview h2 {color:#006747;font-size:26px!important;margin-bottom:12px;}
     .aw-park-preview-map {
       min-height:clamp(310px,48vh,450px);
       border:1px solid #D1DDD4; background:#FFFFFF;
@@ -405,14 +410,14 @@
     .aw-park-search {
       display:block; width:100%; min-height:53px; background:white;
       border:1px solid #BCCDC4; border-radius:8px; padding:14px 16px;
-      color:#182E27; font-size:17px; margin:0 0 26px;
+      color:#142C23; font-size:17px; margin:0 0 26px;
     }
-    .aw-park-catalog h2 {font-size:22px!important; color:#075C46!important; margin-bottom:15px;}
+    .aw-park-catalog h2 {font-size:22px!important; color:#006747!important; margin-bottom:15px;}
     .aw-catalog-list {display:grid; gap:12px;}
     .aw-catalog-item {
       width:100%; min-height:76px; display:flex; align-items:center; gap:15px;
       background:#FFF; border:1px solid #D1DDD4; border-radius:9px;
-      text-align:left; color:#182E27; padding:10px; font:inherit;
+      text-align:left; color:#142C23; padding:10px; font:inherit;
     }
     .aw-catalog-item:active {background:#E6EFE8;}
     .aw-catalog-thumb {
@@ -421,14 +426,14 @@
     }
     .aw-catalog-name {font-weight:750; font-size:18px; line-height:1.3;}
     .aw-catalog-place {display:block;color:#50665B;font-size:13px;margin-top:5px;}
-    .aw-catalog-arrow {margin-left:auto;color:#075C46;font-size:26px;padding-right:5px;}
+    .aw-catalog-arrow {margin-left:auto;color:#006747;font-size:26px;padding-right:5px;}
     .aw-catalog-all {
       width:100%; margin:20px 0 0; min-height:54px;
-      background:#F5D84B; border:1px solid #C5A62D; color:#182E27;
+      background:#FFDD32; border:1px solid #B8991D; color:#142C23;
       font-weight:750; font-size:17px; border-radius:8px;
     }
     .aw-catalog-empty {padding:24px 0;color:#50665B;}
-    .aw-photo-credit a {color:#075C46;}
+    .aw-photo-credit a {color:#006747;}
     @media(max-width:360px) {
       .aw-catalog-thumb {width:88px;height:76px;}
       .aw-catalog-item {gap:10px;}
