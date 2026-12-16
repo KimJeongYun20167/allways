@@ -185,7 +185,7 @@
 
     changeText(
       "#home .hero h1",
-      "Explore"
+      "Explore parks"
     );
 
     changeText(
@@ -382,7 +382,7 @@
     /* For parks without path/terrain data, show only an empty preview.
        Never present Yurim's calculated routes as those of another park. */
     .aw-park-preview {display:none;}
-    body[data-park-preview] #home > :not(.hero):not(.field-group):not(.aw-park-preview),
+    body[data-park-preview] #home > :not(.hero):not(.field-group):not(.aw-park-preview):not(.aw-park-catalog),
     body[data-park-preview] #preferences > :not(.page-heading):not(.aw-park-preview),
     body[data-park-preview] #recommendation > :not(.page-heading):not(.aw-park-preview),
     body[data-park-preview] #navigation > :not(.page-heading):not(.aw-park-preview) {display:none!important;}
@@ -398,6 +398,43 @@
     .aw-park-preview .secondary-button {margin-top:20px;}
     body[data-park-preview="unselected"] #home > .aw-park-preview,
     body[data-park-preview="unselected"] .aw-park-preview-map {display:none!important;}
+
+    .aw-park-catalog {display:none!important;}
+    body[data-park-preview="unselected"] #home > .aw-park-catalog {display:block!important;}
+    body[data-park-preview="unselected"] #home > .field-group {display:none!important;}
+    .aw-park-search {
+      display:block; width:100%; min-height:53px; background:white;
+      border:1px solid #BCCDC4; border-radius:8px; padding:14px 16px;
+      color:#182E27; font-size:17px; margin:0 0 26px;
+    }
+    .aw-park-catalog h2 {font-size:22px!important; color:#075C46!important; margin-bottom:15px;}
+    .aw-catalog-list {display:grid; gap:12px;}
+    .aw-catalog-item {
+      width:100%; min-height:76px; display:flex; align-items:center; gap:15px;
+      background:#FFF; border:1px solid #D1DDD4; border-radius:9px;
+      text-align:left; color:#182E27; padding:10px; font:inherit;
+    }
+    .aw-catalog-item:active {background:#E6EFE8;}
+    .aw-catalog-thumb {
+      display:block; width:112px; height:83px; object-fit:cover;
+      border-radius:5px; background:#E6EFE8; flex-shrink:0;
+    }
+    .aw-catalog-name {font-weight:750; font-size:18px; line-height:1.3;}
+    .aw-catalog-place {display:block;color:#50665B;font-size:13px;margin-top:5px;}
+    .aw-catalog-arrow {margin-left:auto;color:#075C46;font-size:26px;padding-right:5px;}
+    .aw-catalog-all {
+      width:100%; margin:20px 0 0; min-height:54px;
+      background:#F5D84B; border:1px solid #C5A62D; color:#182E27;
+      font-weight:750; font-size:17px; border-radius:8px;
+    }
+    .aw-catalog-empty {padding:24px 0;color:#50665B;}
+    .aw-photo-credit a {color:#075C46;}
+    @media(max-width:360px) {
+      .aw-catalog-thumb {width:88px;height:76px;}
+      .aw-catalog-item {gap:10px;}
+      .aw-catalog-name {font-size:16px;}
+    }
+
   `;
   document.head.appendChild(style);
 
@@ -416,6 +453,106 @@
     ["daecheong", "Daecheong Park"],
     ["jangtaesan", "Jangtaesan Recreational Forest"]
   ];
+
+
+  const PARK_PHOTOS = {
+    yurim: {
+      url:"https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6b/Yurim_Park.jpg/330px-Yurim_Park.jpg",
+      source:"https://commons.wikimedia.org/wiki/File:Yurim_Park.jpg",
+      credit:"VaneTrz20 · CC0 1.0", license:"https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    hanbat: {
+      url:"https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b4/View_from_the_East_Garden_in_Daejeon_Hanbat_Arboritum,_Daejeon,_Korea.jpg/330px-View_from_the_East_Garden_in_Daejeon_Hanbat_Arboritum,_Daejeon,_Korea.jpg",
+      source:"https://commons.wikimedia.org/wiki/File:View_from_the_East_Garden_in_Daejeon_Hanbat_Arboritum,_Daejeon,_Korea.jpg",
+      credit:"Pmlydon · CC BY-SA 4.0", license:"https://creativecommons.org/licenses/by-sa/4.0/"
+    },
+    uam: {
+      url:"https://thumb.wikimedia.org/wikipedia/commons/thumb/7/74/Uam_Historic_Park,_Daejeon.jpg/330px-Uam_Historic_Park,_Daejeon.jpg",
+      source:"https://commons.wikimedia.org/wiki/File:Uam_Historic_Park,_Daejeon.jpg",
+      credit:"Yoshi · CC BY 2.0", license:"https://creativecommons.org/licenses/by/2.0/"
+    }
+  };
+  const KOREAN_PARKS = ["유림공원","은구비공원","한밭수목원","엑스포시민광장","보라매공원","샘머리공원","남선공원","뿌리공원","우암사적공원","대동하늘공원","상소동산림욕장","대청공원","장태산자연휴양림"];
+
+  function createParkCatalog(select) {
+    const home = document.getElementById("home");
+    if (!home || home.querySelector(".aw-park-catalog")) return;
+    const catalog = document.createElement("section");
+    catalog.className = "aw-park-catalog";
+    catalog.innerHTML = '<input class="aw-park-search" type="search" placeholder="Search for a park" aria-label="Search for a park"><h2>Parks in Daejeon</h2><div class="aw-catalog-list"></div><button type="button" class="aw-catalog-all">View all parks</button>';
+    home.querySelector(".field-group").after(catalog);
+    const search = catalog.querySelector("input");
+    const list = catalog.querySelector(".aw-catalog-list");
+    const all = catalog.querySelector(".aw-catalog-all");
+    let expanded = false;
+    const featured = ["yurim","hanbat","uam"];
+    const sorted = [...PARKS].sort((a,b) => (featured.includes(a[0]) ? featured.indexOf(a[0]) : featured.length) - (featured.includes(b[0]) ? featured.indexOf(b[0]) : featured.length));
+    function render() {
+      const term = search.value.toLowerCase().trim();
+      const matches = sorted.filter(([id,name]) => {
+        const kor = KOREAN_PARKS[PARKS.findIndex(p => p[0] === id)];
+        return (name+" "+kor).toLowerCase().includes(term);
+      });
+      const visible = term || expanded ? matches : matches.slice(0,3);
+      list.replaceChildren();
+      for (const [id,name] of visible) {
+        const button = document.createElement("button");
+        button.type = "button"; button.className = "aw-catalog-item";
+        const photo = PARK_PHOTOS[id];
+        if (photo) {
+          const img = document.createElement("img");
+          img.className="aw-catalog-thumb"; img.alt="";
+          img.src=photo.url;
+          img.addEventListener("error", () => img.remove(), {once:true});
+          button.appendChild(img);
+        }
+        const text = document.createElement("span");
+        const heading = document.createElement("span");
+        heading.className="aw-catalog-name"; heading.textContent=name;
+        const place = document.createElement("span");
+        place.className="aw-catalog-place"; place.textContent="Daejeon, South Korea";
+        text.append(heading,place);
+        const arrow = document.createElement("span");
+        arrow.className="aw-catalog-arrow"; arrow.setAttribute("aria-hidden","true"); arrow.textContent="›";
+        button.append(text,arrow);
+        button.addEventListener("click", () => {
+          select.value=id;
+          select.dispatchEvent(new Event("change",{bubbles:true}));
+          search.value=""; expanded=false; render();
+          window.scrollTo(0,0);
+        });
+        list.appendChild(button);
+      }
+      if (!visible.length) {
+        const empty = document.createElement("p");
+        empty.className="aw-catalog-empty"; empty.textContent="No parks found.";
+        list.appendChild(empty);
+      }
+      all.hidden=!!term;
+      all.textContent=expanded ? "Show featured parks" : "View all parks";
+    }
+    search.addEventListener("input",render);
+    all.addEventListener("click",() => {expanded=!expanded;render();});
+    render();
+  }
+
+  function updatePhotoCredits() {
+    const about = document.getElementById("aw3-about");
+    if (!about || about.querySelector(".aw-photo-credit")) return;
+    const credit = document.createElement("div");
+    credit.className="aw-photo-credit";
+    const h = document.createElement("p"); h.textContent="Park photo credits (display cropped)";
+    credit.appendChild(h);
+    for(const [id,photo] of Object.entries(PARK_PHOTOS)) {
+      const p=document.createElement("p");
+      const source=document.createElement("a");
+      source.href=photo.source; source.target="_blank"; source.rel="noopener"; source.textContent=PARKS.find(row=>row[0]===id)[1];
+      const license=document.createElement("a");
+      license.href=photo.license; license.target="_blank"; license.rel="noopener"; license.textContent=photo.credit;
+      p.append(source,document.createTextNode(" — "),license); credit.appendChild(p);
+    }
+    about.appendChild(credit);
+  }
 
   function updateParkPreview(select) {
     const name = select.selectedOptions[0]?.textContent || "Select a park";
@@ -453,13 +590,14 @@
     const select = document.getElementById("park-select");
     if (!select || !select.querySelector('option[value="yurim"]')) return;
     select.setAttribute("aria-label", "Select park");
-    if (select.dataset.awParkList === "4.4") return;
+    if (select.dataset.awParkList === "4.5") {createParkCatalog(select);return;}
     const placeholder = new Option("Select a park", "");
     select.replaceChildren(placeholder, ...PARKS.map(([id, name]) => new Option(name, id)));
-    select.dataset.awParkList = "4.4";
+    select.dataset.awParkList = "4.5";
     select.value = "";
     select.addEventListener("change", () => updateParkPreview(select));
     updateParkPreview(select);
+    createParkCatalog(select);
   }
 
   function cleanAnalysis() {
@@ -488,7 +626,7 @@
       }
     }
   }
-  function update() {updateParks();cleanAnalysis();}
+  function update() {updateParks();cleanAnalysis();updatePhotoCredits();}
   update();
   let pending = false;
   new MutationObserver(() => {
