@@ -200,7 +200,7 @@
 
     changeText(
       "#wristband .page-heading h1",
-      "Borrow"
+      "Wristband"
     );
 
     changeText(
