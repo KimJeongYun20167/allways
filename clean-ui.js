@@ -396,6 +396,8 @@
       border-radius:8px;
     }
     .aw-park-preview .secondary-button {margin-top:20px;}
+    body[data-park-preview="unselected"] #home > .aw-park-preview,
+    body[data-park-preview="unselected"] .aw-park-preview-map {display:none!important;}
   `;
   document.head.appendChild(style);
 
@@ -416,10 +418,10 @@
   ];
 
   function updateParkPreview(select) {
-    const name = select.selectedOptions[0]?.textContent || "Yurim Park";
+    const name = select.selectedOptions[0]?.textContent || "Select a park";
     const preview = select.value !== "yurim";
     if (preview) {
-      document.body.dataset.parkPreview = select.value;
+      document.body.dataset.parkPreview = select.value || "unselected";
       for (const id of ["home", "preferences", "recommendation", "navigation"]) {
         const screen = document.getElementById(id);
         if (!screen) continue;
@@ -451,11 +453,11 @@
     const select = document.getElementById("park-select");
     if (!select || !select.querySelector('option[value="yurim"]')) return;
     select.setAttribute("aria-label", "Select park");
-    if (select.dataset.awParkList === "4.3") return;
-    const saved = select.value;
-    select.replaceChildren(...PARKS.map(([id, name]) => new Option(name, id)));
-    select.dataset.awParkList = "4.3";
-    select.value = PARKS.some(([id]) => id === saved) ? saved : "yurim";
+    if (select.dataset.awParkList === "4.4") return;
+    const placeholder = new Option("Select a park", "");
+    select.replaceChildren(placeholder, ...PARKS.map(([id, name]) => new Option(name, id)));
+    select.dataset.awParkList = "4.4";
+    select.value = "";
     select.addEventListener("change", () => updateParkPreview(select));
     updateParkPreview(select);
   }
