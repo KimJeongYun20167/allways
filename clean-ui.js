@@ -263,3 +263,177 @@
   });
 
 })();
+
+/* AllWays presentation theme B: forest green and yellow.
+   Geometry, routing and terrain calculations are unchanged. */
+(() => {
+  const style = document.createElement("style");
+  style.id = "allways-presentation-theme";
+  style.textContent = `
+    :root {
+      --primary:#075C46 !important; --dark:#182E27 !important;
+      --sage:#BFD4C5 !important; --light:#E6EFE8 !important;
+      --cream:#F8F7F1 !important; --surface:#FFFFFF !important;
+      --text:#182E27 !important; --muted:#50665B !important;
+      --border:#D1DDD4 !important;
+      --aw-primary:#075C46 !important; --aw-heading:#182E27 !important;
+      --aw-background:#F8F7F1 !important; --aw-text:#182E27 !important;
+      --aw-muted:#50665B !important; --aw-border:#D1DDD4 !important;
+      --aw-yellow:#F5D84B;
+    }
+    body .app-header {
+      background:#075C46 !important; border-bottom:0 !important;
+      min-height:70px;
+    }
+    body .app-header .brand {
+      color:white !important; font-size:29px; font-weight:800;
+    }
+    body .app-header .brand-mark {
+      background:#F5D84B!important; color:#075C46!important;
+      width:34px; height:34px; border-radius:7px;
+    }
+    body .app-header .icon-button {color:white!important;}
+    body .app-header .icon-button:hover {background:#064936!important;}
+    body .bottom-nav {
+      background:#075C46!important; border:0!important;
+    }
+    body .bottom-nav .nav-item {
+      color:#FFFFFF!important; min-height:64px; font-size:16px;
+    }
+    body .bottom-nav .nav-item span {font-size:16px!important;}
+    body .bottom-nav .nav-item.active {
+      color:#F5D84B!important; font-weight:800;
+    }
+    body .bottom-nav .nav-item.active::before {
+      background:#F5D84B!important; width:42px; height:4px;
+    }
+    body .screen h1, body .screen .page-heading h1, body #home .hero h1 {
+      color:#075C46!important; font-size:clamp(36px,6.4vw,48px);
+      font-weight:800; letter-spacing:-.045em;
+    }
+    body .screen .primary-button {
+      background:#F5D84B!important; color:#182E27!important;
+      border:1px solid #C5A62D!important; font-weight:750;
+      font-size:17px; min-height:54px;
+    }
+    body .screen .primary-button:not(:disabled):hover {
+      background:#EAC93A!important;
+    }
+    body #home .field-group .select-wrap:has(#park-select) {
+      background:#FFFFFF!important; border:2px solid #075C46!important;
+      padding:0 10px;
+    }
+    body #home #park-select {
+      color:#075C46!important; font-size:18px!important;
+      font-weight:750!important; padding-left:8px!important;
+    }
+    body .aw3-park-name {font-size:26px!important;font-weight:750!important;color:#075C46!important;}
+    body .aw4-route-option, body .aw31-choice {
+      padding:14px 12px!important;
+    }
+    body .aw4-route-option[aria-pressed="true"] {
+      background:#F5D84B!important; color:#182E27!important;
+      border-radius:6px; font-weight:800!important;
+    }
+    body .aw4-route-option[aria-pressed="true"]::before {
+      border-color:#075C46!important;
+    }
+    body .aw4-metrics strong, body .aw3-metric-value {color:#075C46!important;}
+    body .aw4-terrain summary, body .aw3-details summary {
+      color:#075C46!important; font-size:17px!important; font-weight:750!important;
+    }
+    body #aw4-terrain-panel section > p:last-child,
+    body #aw22-slope section > p:last-child,
+    body .aw3-details-content section > p:last-child,
+    body .aw4-warning {display:none!important;}
+    body #aw4-terrain-panel section > dl,
+    body .aw3-details-content section > dl {
+      display:grid; grid-template-columns:1fr 1fr; gap:6px 16px;
+      margin:12px 0 20px; align-items:center;
+    }
+    body #aw4-terrain-panel section > dl dd,
+    body .aw3-details-content section > dl dd {
+      margin:0; text-align:right; font-size:24px; font-weight:750;
+      color:#075C46;
+    }
+    body #aw4-terrain-panel svg[aria-label="Estimated elevation profile"],
+    body .aw3-details-content svg[aria-label="Estimated elevation profile"] {
+      display:block; width:100%; max-height:210px!important;
+      background:#FFFFFF; border-radius:6px; margin:8px 0 12px;
+    }
+    body svg[aria-label="Estimated elevation profile"] path {
+      stroke:#075C46; stroke-width:3.5;
+    }
+    body svg[aria-label="Estimated elevation profile"] text {
+      fill:#182E27; font-weight:650;
+    }
+    body #aw4-picker-map, body #aw4-result-map, body #aw22-map {
+      border:1px solid #D1DDD4;
+    }
+    body #aw22-gps {color:#075C46!important;}
+    body #preferences .option-row input:checked {
+      accent-color:#075C46;
+    }
+    body :focus-visible {outline:3px solid #075C46;outline-offset:3px;}
+    body .app-header :focus-visible, body .bottom-nav :focus-visible {
+      outline-color:#F5D84B;
+    }
+  `;
+  document.head.appendChild(style);
+
+  function updateParks() {
+    const select = document.getElementById("park-select");
+    if (!select || !select.querySelector('option[value="yurim"]')) return;
+    select.setAttribute("aria-label", "Select park");
+    if (select.querySelector('option[value="eungubi"]')) return;
+    select.querySelector('option[value="yurim"]').textContent = "Yurim Park";
+    const upcoming = document.createElement("optgroup");
+    upcoming.label = "Coming soon";
+    for (const [id, name] of [
+      ["eungubi", "Eungubi Park"],
+      ["hanbat", "Hanbat Arboretum"],
+      ["expo", "Expo Citizens' Square"]
+    ]) {
+      const option = new Option(name, id);
+      option.disabled = true;
+      upcoming.appendChild(option);
+    }
+    select.appendChild(upcoming);
+    select.value = "yurim";
+  }
+
+  function cleanAnalysis() {
+    const recommendation = document.getElementById("recommendation");
+    if (!recommendation) return;
+    const notice = recommendation.querySelector(".notice");
+    // Keep error/status messages; only move the redundant terrain disclaimer
+    // off the route screen. The full caveat remains under About & Data.
+    if (notice && /^Estimated terrain\./i.test(notice.textContent.trim())) {
+      notice.hidden = true;
+    }
+    for (const section of recommendation.querySelectorAll(
+      "#aw4-terrain-panel section, #aw22-slope section, .aw3-details-content section"
+    )) {
+      const title = section.querySelector("h2");
+      if (title && title.textContent === "Slope analysis") {
+        title.textContent = "Estimated slope";
+      }
+      for (const dt of section.querySelectorAll("dt")) {
+        if (dt.textContent === "Average absolute grade") dt.textContent = "Average grade";
+        if (dt.textContent === "Maximum sampled grade") dt.textContent = "Peak sampled grade";
+        if (["Model coverage", "Mean support distance"].includes(dt.textContent)) {
+          dt.hidden = true;
+          if (dt.nextElementSibling) dt.nextElementSibling.hidden = true;
+        }
+      }
+    }
+  }
+  function update() {updateParks();cleanAnalysis();}
+  update();
+  let pending = false;
+  new MutationObserver(() => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {pending=false;update();});
+  }).observe(document.body, {childList:true, subtree:true, characterData:true});
+})();
