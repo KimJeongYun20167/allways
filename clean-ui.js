@@ -378,28 +378,86 @@
     body .app-header :focus-visible, body .bottom-nav :focus-visible {
       outline-color:#F5D84B;
     }
+
+    /* For parks without path/terrain data, show only an empty preview.
+       Never present Yurim's calculated routes as those of another park. */
+    .aw-park-preview {display:none;}
+    body[data-park-preview] #home > :not(.hero):not(.field-group):not(.aw-park-preview),
+    body[data-park-preview] #preferences > :not(.page-heading):not(.aw-park-preview),
+    body[data-park-preview] #recommendation > :not(.page-heading):not(.aw-park-preview),
+    body[data-park-preview] #navigation > :not(.page-heading):not(.aw-park-preview) {display:none!important;}
+    body[data-park-preview] .screen > .aw-park-preview {
+      display:block!important; margin:0 0 28px;
+    }
+    .aw-park-preview h2 {color:#075C46;font-size:26px!important;margin-bottom:12px;}
+    .aw-park-preview-map {
+      min-height:clamp(310px,48vh,450px);
+      border:1px solid #D1DDD4; background:#FFFFFF;
+      border-radius:8px;
+    }
+    .aw-park-preview .secondary-button {margin-top:20px;}
   `;
   document.head.appendChild(style);
+
+  const PARKS = [
+    ["yurim", "Yurim Park"],
+    ["eungubi", "Eungubi Park"],
+    ["hanbat", "Hanbat Arboretum"],
+    ["expo", "Expo Citizens' Square"],
+    ["boramae", "Boramae Park"],
+    ["saemmeori", "Saemmeori Park"],
+    ["namseon", "Namseon Park"],
+    ["ppuri", "Ppuri Park"],
+    ["uam", "Uam Historical Park"],
+    ["daedong", "Daedong Sky Park"],
+    ["sangso", "Sangso Forest Park"],
+    ["daecheong", "Daecheong Park"],
+    ["jangtaesan", "Jangtaesan Recreational Forest"]
+  ];
+
+  function updateParkPreview(select) {
+    const name = select.selectedOptions[0]?.textContent || "Yurim Park";
+    const preview = select.value !== "yurim";
+    if (preview) {
+      document.body.dataset.parkPreview = select.value;
+      for (const id of ["home", "preferences", "recommendation", "navigation"]) {
+        const screen = document.getElementById(id);
+        if (!screen) continue;
+        let panel = screen.querySelector(":scope > .aw-park-preview");
+        if (!panel) {
+          panel = document.createElement("section");
+          panel.className = "aw-park-preview";
+          panel.innerHTML = '<h2></h2><div class="aw-park-preview-map" aria-hidden="true"></div>';
+          if (id !== "home") {
+            const back = document.createElement("button");
+            back.type = "button";
+            back.className = "secondary-button";
+            back.textContent = "Explore parks";
+            back.addEventListener("click", () => showScreen("home"));
+            panel.appendChild(back);
+          }
+          screen.appendChild(panel);
+        }
+        const title = panel.querySelector("h2");
+        if (title.textContent !== name) title.textContent = name;
+      }
+    } else {
+      delete document.body.dataset.parkPreview;
+      requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+    }
+  }
 
   function updateParks() {
     const select = document.getElementById("park-select");
     if (!select || !select.querySelector('option[value="yurim"]')) return;
     select.setAttribute("aria-label", "Select park");
-    if (select.querySelector('option[value="eungubi"]')) return;
-    select.querySelector('option[value="yurim"]').textContent = "Yurim Park";
-    const upcoming = document.createElement("optgroup");
-    upcoming.label = "Coming soon";
-    for (const [id, name] of [
-      ["eungubi", "Eungubi Park"],
-      ["hanbat", "Hanbat Arboretum"],
-      ["expo", "Expo Citizens' Square"]
-    ]) {
-      const option = new Option(name, id);
-      option.disabled = true;
-      upcoming.appendChild(option);
-    }
-    select.appendChild(upcoming);
-    select.value = "yurim";
+    if (select.dataset.awParkList === "4.3") return;
+    const saved = select.value;
+    select.replaceChildren(...PARKS.map(([id, name]) => new Option(name, id)));
+    select.dataset.awParkList = "4.3";
+    select.value = PARKS.some(([id]) => id === saved) ? saved : "yurim";
+    select.addEventListener("change", () => updateParkPreview(select));
+    updateParkPreview(select);
   }
 
   function cleanAnalysis() {
